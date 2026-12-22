@@ -27,15 +27,15 @@ Never create a Google issuer per client. Each new issuer needs its own approval,
 Working:
 - Google Wallet: create a class, issue a pass, build a save link, update and notify. Google's live API shows the existing class as `approved`.
 - Device-aware install page and QR code, opt-out links, delivery history, points ledger.
-- 72 backend tests pass (platform calls are faked) and the front end builds.
+- Invite-only client accounts, separate data and Google class per client, admin page, business setup and design studio.
+- 98 backend tests pass (platform calls are faked) and the front end builds.
 
 Not done or not proven:
 - No pass has been confirmed on a physical phone.
-- One business only. No login, no client signup, no data separation.
+- Publishing a second client's class has only been tested against a fake Google.
+- The web app runs on localhost, so invited clients cannot open it until it is hosted over HTTPS.
 - Google callback signature checks have not seen live traffic.
 - Apple signing, push and provisioning code exists but has never run against Apple.
-- Only the **Wallet pass** and **Members** pages use real data. The rest is demo data.
-- The original dashboard styling is lost. `app/src/index.css` is a template, so the UI needs a new design.
 - `research/` is third-party reference material. Do not ship its code or styling.
 
 ## Architecture
@@ -44,7 +44,7 @@ Not done or not proven:
 React app (app/, port 5173)
    |
    v
-Admin API  127.0.0.1:8000   /api/*   NO LOGIN YET: keep private
+Admin API  127.0.0.1:8000   /api/*   login required
 Public API 127.0.0.1:8001   install pages, platform callbacks <- HTTPS tunnel <- phones
    |
    +-- PostgreSQL 16
@@ -54,7 +54,9 @@ Public API 127.0.0.1:8001   install pages, platform callbacks <- HTTPS tunnel <-
 
 | Area | Where |
 |---|---|
-| Single-client assumption | `backend/app/tenancy.py` |
+| Login, invites, access rules | `backend/app/auth.py`, `backend/app/routers/accounts.py`, `backend/app/admin_link.py` |
+| Clients | `backend/app/tenancy.py` |
+| Business setup and design studio | `backend/app/routers/studio.py`, `app/src/pages/Studio.tsx`, `app/src/PassPreview.tsx` |
 | Data model | `backend/app/models.py` |
 | Shared pass definition for both platforms | `backend/app/services/pass_view.py` |
 | Google classes, objects, notifications | `backend/app/services/google_wallet.py` |
@@ -87,19 +89,19 @@ Waiting on the owner for the phone test? Continue with section 1.
 
 ### 1. Support many clients
 - [ ] Add Alembic migrations before changing the schema
-- [ ] Replace `get_store()` and `get_template()`: admin routes use the logged-in client, public and background code uses `member.store_id`
-- [ ] Store a Google class id per client. Keep `loyalty_v1` for the existing one. `GoogleWalletClient.class_id` is global today
-- [ ] Generate class ids from an internal id, not the business name, because classes cannot be deleted
-- [ ] Create the class directly at onboarding and make it safe to retry. Today it only syncs when a member does
-- [ ] Give each client its own logo URL. `/brand/google-logo.png` serves one logo for everyone
-- [ ] Add an owner check to every lookup by id: members, pushes, jobs and events. `PushJob` and `DeliveryEvent` need a store column
+- [x] Replace `get_store()` and `get_template()`: admin routes use the logged-in client, public and background code uses `member.store_id`
+- [x] Store a Google class id per client. Keep `loyalty_v1` for the existing one. `GoogleWalletClient.class_id` is global today
+- [x] Generate class ids from an internal id, not the business name, because classes cannot be deleted
+- [x] Create the class directly at onboarding and make it safe to retry. Today it only syncs when a member does
+- [x] Give each client its own logo URL. `/brand/google-logo.png` serves one logo for everyone
+- [x] Add an owner check to every lookup by id: members, pushes, jobs and events. `PushJob` and `DeliveryEvent` need a store column
 - [ ] Put uploaded logos on backed-up storage
-- [ ] Test that client A cannot read, change or push to anything of client B
+- [x] Test that client A cannot read, change or push to anything of client B
 
 ### 2. Prepare Apple, switched off
 - [ ] Put Google and Apple behind one interface: provision, issue, update, notify, status
 - [ ] Track a state per client and platform: `not_available`, `provisioning`, `active`, `failed`, `suspended`
-- [ ] With `ASC_*` empty, show "Apple Wallet coming soon" and keep everything else working
+- [x] With `ASC_*` empty, show "Apple Wallet coming soon" and keep everything else working
 - [ ] Load signing and push certificates per client. They come from one global setting today
 - [ ] Encrypt client keys at rest, with the encryption key in the environment
 - [ ] Add a command that provisions Apple for existing clients once credentials arrive
@@ -107,17 +109,20 @@ Waiting on the owner for the phone test? Continue with section 1.
 - [ ] Test both modes with Apple calls faked. `python -m app.provision new` creates a permanent identifier, so never use it as a test
 
 ### 3. Accounts and security
-- [ ] Sign-up with email verification, login, password reset and secure HTTP-only sessions
-- [ ] CSRF protection, rate limits and audit log
-- [ ] Client roles, plus a separate Superwave admin role
+- [x] Invite-only accounts: the admin (`ADMIN_EMAIL`) invites an address, and only that address can join. Login, admin-issued password links, HTTP-only sessions
+- [x] CSRF protection and login rate limits
+- [ ] Audit log, and shared rate limits if there is ever more than one process
+- [x] Separate Superwave admin role
+- [ ] Several users per client, with roles
 - [ ] Expose the admin API only after all of section 3 and the isolation test pass
 
 ### 4. Client signup and dashboard
-- [ ] Design a new UI and remove or hide the demo pages
-- [ ] Onboarding: business details, brand description, logo, colors, live pass preview, consent terms
-- [ ] Create the client's Google class automatically and finish with a test pass QR code
+- [x] Design a new UI and remove or hide the demo pages
+- [x] Onboarding: business details, consent, logo, colors, live pass preview
+- [x] Create the client's Google class automatically and finish with a test pass QR code
 - [ ] Add customers one at a time, by CSV, or through a public join page per client
-- [ ] Pass designer, status updates, push and delivery history
+- [x] Pass designer with drafts and publish, push and delivery history
+- [ ] Status updates (section 5)
 
 ### 5. Deal status and API
 - [ ] Add a deal-status pass type beside loyalty
@@ -126,7 +131,8 @@ Waiting on the owner for the phone test? Continue with section 1.
 
 ### 6. Launch
 - [ ] Verify the business domain before public issuing, to prevent brand impersonation. Keep it automatic
-- [ ] Per-client send limits, consent warranty and a Superwave suspend switch
+- [x] Consent confirmation and a Superwave pause switch
+- [ ] Per-client send limits
 - [ ] Durable job queue, backups with a tested restore, monitoring and alerts
 - [ ] Final test: a new client goes from signup to a branded pass on a real phone with no help from Superwave
 
@@ -150,3 +156,4 @@ Waiting on the owner for the phone test? Continue with section 1.
 | Date | What changed | Next |
 |---|---|---|
 | 2026-12-22 | Prototype and handoff pushed | Section 0 |
+| 2026-12-22 | Invite-only accounts, client separation, admin page, setup and Google design studio | Phone test, then CSV import, join pages and deal status |

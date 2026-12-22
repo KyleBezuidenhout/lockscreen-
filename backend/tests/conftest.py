@@ -6,6 +6,8 @@ from pathlib import Path
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL",
                                             "postgresql+psycopg://wallet:wallet@127.0.0.1:55441/wallet_test")
 os.environ["APP_SECRET_KEY"] = "test-secret-" + "x" * 40
+os.environ["ADMIN_EMAIL"] = "admin@platform.example.com"
+os.environ["APP_BASE_URL"] = "http://localhost:5173"
 os.environ["PUBLIC_BASE_URL"] = "https://tunnel.example.test"
 # Settings falls back to backend/.env for anything missing from the environment, so popping these
 # is not enough: a developer's real (or placeholder) .env would leak into the run. Setting them
@@ -24,7 +26,8 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.db import Base, engine  # noqa: E402
+from app import auth  # noqa: E402
+from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import admin_app, init_db  # noqa: E402
 from app.services import push, wallet  # noqa: E402
 
@@ -35,6 +38,7 @@ def fresh_db(tmp_path, monkeypatch):
     get_settings.cache_clear()
     Base.metadata.drop_all(engine)
     init_db()
+    auth.reset_throttle()
     push.RUN_INLINE = True
     wallet.reset_clients()
     yield
@@ -42,10 +46,47 @@ def fresh_db(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
+def accept(c, link, **body):
+    token = link.rsplit("/", 1)[1]
+    return c.post("/api/auth/invite/accept", json={"token": token, "name": "N", "password": "correct-horse-1", **body})
+
+
 @pytest.fixture
-def client():
+def anon():
     with TestClient(admin_app) as c:
         yield c
+
+
+@pytest.fixture
+def client(anon):
+    """Signed in as the platform admin, working inside the first store."""
+    with SessionLocal() as db:
+        _, link = auth.issue_invite(db, "admin", "admin@platform.example.com")
+    assert accept(anon, link).status_code == 200
+    assert anon.post("/api/admin/clients/1/open").status_code == 200
+    return anon
+
+
+@pytest.fixture
+def make_client(client):
+    """Invite a business and return a browser signed in as it."""
+    made = []
+
+    def make(email, business, onboard=True):
+        r = client.post("/api/admin/invites", json={"email": email, "business_name": business})
+        assert r.status_code == 201, r.text
+        c = TestClient(admin_app)
+        made.append(c)
+        assert accept(c, r.json()["link"]).status_code == 200
+        if onboard:
+            r = c.put("/api/business", json={"brand_name": business, "website": "example.com",
+                                             "support_email": email, "consent": True})
+            assert r.status_code == 200, r.text
+        return c
+
+    yield make
+    for c in made:
+        c.close()
 
 
 @pytest.fixture

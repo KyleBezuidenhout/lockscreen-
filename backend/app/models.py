@@ -1,9 +1,9 @@
-"""Data model for the single-tenant internal test slice."""
+"""Data model. Every client is a Store; everything a client owns hangs off its store_id."""
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text,
-                        UniqueConstraint)
+                        UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -29,6 +29,50 @@ class Store(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"))
     name: Mapped[str] = mapped_column(String(200))
     domain: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")  # active | suspended
+    website: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    support_email: Mapped[str] = mapped_column(String(320), default="", server_default="")
+    about: Mapped[str] = mapped_column(String(600), default="", server_default="")
+    # The client confirmed that everyone they add has agreed to receive pass updates.
+    consent_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
+
+
+class User(Base):
+    """store_id is None for the Superwave admin, who opens clients through the session instead."""
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    password_hash: Mapped[str] = mapped_column(String(300))
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Invite(Base):
+    """A single-use emailed link. Only the hash of its token is stored."""
+    __tablename__ = "invites"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10), default="client")  # client | reset | admin
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    business_name: Mapped[str] = mapped_column(String(100), default="")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    acting_store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"))  # admin only
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Member(Base):
@@ -128,6 +172,16 @@ class PassTemplate(Base):
     pass_max_distance: Mapped[int | None] = mapped_column(Integer)
     logo_asset: Mapped[str | None] = mapped_column(String(200))  # filename under STORAGE_DIR/assets
     icon_asset: Mapped[str | None] = mapped_column(String(200))
+    hero_asset: Mapped[str | None] = mapped_column(String(200))
+    show_balance: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    show_tier: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    custom_fields: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # [{"label","value"}]
+    # The columns above are what is LIVE. Unpublished studio edits wait here.
+    draft: Mapped[dict | None] = mapped_column(JSON)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Google classes can never be deleted or renamed, so this is random and never changes.
+    google_class_suffix: Mapped[str | None] = mapped_column(String(80), unique=True)
+    google_error: Mapped[str | None] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
     google_class_synced_version: Mapped[int | None] = mapped_column(Integer)
     google_callback_synced_url: Mapped[str | None] = mapped_column(String(500))
@@ -191,9 +245,11 @@ class GoogleCallbackNonce(Base):
 class PushJob(Base):
     __tablename__ = "push_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | running | done | error
     member_ids: Mapped[list] = mapped_column(JSON)
     message: Mapped[str | None] = mapped_column(String(300))
+    silent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # design refresh
     summary: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -210,6 +266,7 @@ class DeliveryEvent(Base):
     """
     __tablename__ = "delivery_events"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"), index=True)
     job_id: Mapped[int | None] = mapped_column(ForeignKey("push_jobs.id"), index=True)
     member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"), index=True)
     platform: Mapped[str] = mapped_column(String(10))

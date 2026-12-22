@@ -1,6 +1,6 @@
 """Two ASGI apps from one codebase:
 
-  admin_app  -> 127.0.0.1:8000  React UI + internal API (no auth: local only, never tunnel it)
+  admin_app  -> 127.0.0.1:8000  React UI API (login required, invite only)
   public_app -> 127.0.0.1:8001  what phones reach through the HTTPS tunnel: Apple web service,
                                 install page, pass downloads, Google logo
 """
@@ -14,7 +14,7 @@ from sqlalchemy import text
 from . import models  # noqa: F401 - register tables
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import admin, apple_ws, google_ws, public
+from .routers import accounts, admin, apple_ws, google_ws, public, studio
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -29,6 +29,30 @@ MIGRATIONS = (
     "ALTER TABLE members ADD COLUMN IF NOT EXISTS pass_relevant_date TIMESTAMPTZ",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS pass_locations JSON DEFAULT \'[]\'",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS pass_max_distance INTEGER",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS website VARCHAR(300) NOT NULL DEFAULT ''",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS support_email VARCHAR(320) NOT NULL DEFAULT ''",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS about VARCHAR(600) NOT NULL DEFAULT ''",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS consent_confirmed_at TIMESTAMPTZ",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS onboarded_at TIMESTAMPTZ",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS hero_asset VARCHAR(200)",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS show_balance BOOLEAN NOT NULL DEFAULT true",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS show_tier BOOLEAN NOT NULL DEFAULT true",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS custom_fields JSON NOT NULL DEFAULT '[]'",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS draft JSON",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_class_suffix VARCHAR(80) UNIQUE",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_error TEXT",
+    "UPDATE pass_templates SET published_at = updated_at WHERE published_at IS NULL "
+    "AND google_class_synced_version IS NOT NULL",
+    "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",
+    "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS silent BOOLEAN NOT NULL DEFAULT false",
+    "ALTER TABLE delivery_events ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",
+    "UPDATE delivery_events e SET store_id = m.store_id FROM members m "
+    "WHERE e.store_id IS NULL AND e.member_id = m.id",
+    "UPDATE push_jobs j SET store_id = e.store_id FROM delivery_events e "
+    "WHERE j.store_id IS NULL AND e.job_id = j.id AND e.store_id IS NOT NULL",
 )
 
 
@@ -42,9 +66,11 @@ def init_db() -> None:
 
 
 def create_admin_app() -> FastAPI:
-    app = FastAPI(title="Wallet slice admin (internal)", on_startup=[init_db])
+    app = FastAPI(title="Wallet platform", on_startup=[init_db])
     app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_methods=["*"],
-                       allow_headers=["*"])
+                       allow_headers=["*"], allow_credentials=True)
+    app.include_router(accounts.router)
+    app.include_router(studio.router)
     app.include_router(admin.router)
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import Member
+from ..models import Member, PassTemplate, Store
 from ..security import check_suppress_token
 from ..services import assets, consent, events
 from ..services.apple_pass import AppleNotConfigured, build_pkpass
@@ -30,6 +30,14 @@ def member_by_serial(db: Session, serial: str) -> Member:
     m = db.execute(select(Member).where(Member.serial_number == serial)).scalar_one_or_none()
     if m is None:
         raise HTTPException(404, "Unknown pass")
+    return m
+
+
+def installable_member(db: Session, serial: str) -> Member:
+    """Existing passes keep their opt-out page when a client is suspended, but nobody new can install."""
+    m = member_by_serial(db, serial)
+    if db.get(Store, m.store_id).status != "active":
+        raise HTTPException(404, "This pass is not available")
     return m
 
 
@@ -53,7 +61,7 @@ margin:0;padding:32px 20px;text-align:center}}h1{{font-size:22px}}p{{opacity:.8;
 .btn{{display:block;margin:14px auto;max-width:320px;padding:14px;border-radius:12px;background:#000;color:#fff;
 text-decoration:none;font-weight:600;border:0;font-size:15px;width:100%;cursor:pointer}}
 .off{{opacity:.5;font-size:13px}}form{{max-width:320px;margin:0 auto}}{extra_css}</style></head><body>
-{body}<p class="off">Internal test build</p>{script}</body></html>"""
+{body}{script}</body></html>"""
 
 
 def suppress_target(db: Session, serial: str, token: str) -> Member:
@@ -79,7 +87,7 @@ def stop_page(serial: str, token: str, db: Session = Depends(get_db)):
     """Confirmation page. The change happens on POST so a link preview or scanner cannot opt
     someone out by fetching the URL."""
     m = suppress_target(db, serial, token)
-    t = get_template(db)
+    t = get_template(db, m.store_id)
     if m.updates_suppressed:
         body = (f"<h1>Notifications are off</h1><p>This pass no longer sends you update "
                 f"notifications. It still shows your current {html.escape(t.balance_label.lower())} "
@@ -99,7 +107,7 @@ def stop_page(serial: str, token: str, db: Session = Depends(get_db)):
 def stop_updates(serial: str, token: str, db: Session = Depends(get_db)):
     m = suppress_target(db, serial, token)
     consent.set_suppressed(db, m, True, via="pass link")
-    t = get_template(db)
+    t = get_template(db, m.store_id)
     return _page(t.program_name,
                  "<h1>Notifications stopped</h1><p>You will not get further update notifications "
                  "for this pass. You can turn them back on here at any time.</p>"
@@ -111,7 +119,7 @@ def stop_updates(serial: str, token: str, db: Session = Depends(get_db)):
 def resume_updates(serial: str, token: str, db: Session = Depends(get_db)):
     m = suppress_target(db, serial, token)
     consent.set_suppressed(db, m, False, via="pass link")
-    t = get_template(db)
+    t = get_template(db, m.store_id)
     return _page(t.program_name,
                  "<h1>Notifications back on</h1><p>This pass will notify you when it updates.</p>"
                  f'<form method="post" action="/stop/{serial}/{token}">'
@@ -178,8 +186,8 @@ def join_page(serial: str, request: Request, platform: str | None = Query(None),
     decides the wallet. Detection is advisory: the other platform stays one tap away, and
     `?platform=` overrides it outright.
     """
-    m = member_by_serial(db, serial)
-    t = get_template(db)
+    m = installable_member(db, serial)
+    t = get_template(db, m.store_id)
     d = detect(request.headers.get("user-agent"), platform)
 
     head = (f"<h1>{html.escape(t.program_name)}</h1>"
@@ -245,7 +253,7 @@ def join_page(serial: str, request: Request, platform: str | None = Query(None),
 
 @router.get("/join/{serial}/apple.pkpass")
 def join_apple(serial: str, db: Session = Depends(get_db)):
-    m = member_by_serial(db, serial)
+    m = installable_member(db, serial)
     try:
         data = issue_pkpass(db, m, "install link")
     except AppleNotConfigured as exc:
@@ -256,7 +264,7 @@ def join_apple(serial: str, db: Session = Depends(get_db)):
 
 @router.get("/join/{serial}/google")
 def join_google(serial: str, db: Session = Depends(get_db)):
-    m = member_by_serial(db, serial)
+    m = installable_member(db, serial)
     if not get_settings().google_configured:
         raise HTTPException(503, "Google Wallet not configured")
     url, reason = google_save_link(db, m.id)
@@ -265,9 +273,33 @@ def join_google(serial: str, db: Session = Depends(get_db)):
     return RedirectResponse(url, status_code=302)
 
 
-@router.get("/brand/google-logo.png")
-def google_logo(db: Session = Depends(get_db)):
-    t = get_template(db)
+def _logo(t) -> Response:
     png = assets.render("icon", logo_asset=t.logo_asset, icon_asset=t.icon_asset, brand=t.brand_name,
                         bg=t.background_color, fg=t.foreground_color, size=(660, 660))
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
+
+
+def _template_by_class(db: Session, suffix: str) -> PassTemplate:
+    t = db.execute(select(PassTemplate).where(PassTemplate.google_class_suffix == suffix)).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Unknown brand")
+    return t
+
+
+@router.get("/brand/google-logo.png")
+def google_logo(db: Session = Depends(get_db)):
+    """Superwave's own logo. This address is already stored on the original Google class."""
+    return _logo(_template_by_class(db, get_settings().google_class_suffix))
+
+
+@router.get("/brand/{suffix}/logo.png")
+def client_logo(suffix: str, db: Session = Depends(get_db)):
+    return _logo(_template_by_class(db, suffix))
+
+
+@router.get("/brand/{suffix}/banner.png")
+def client_banner(suffix: str, db: Session = Depends(get_db)):
+    png = assets.banner(_template_by_class(db, suffix).hero_asset)
+    if png is None:
+        raise HTTPException(404, "No banner")
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})

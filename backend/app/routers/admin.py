@@ -1,39 +1,41 @@
-"""Internal admin API used by the React app. NO AUTH by design: serve it on 127.0.0.1 only and
-never expose this app through the tunnel (only the public app on port 8001 goes there)."""
-import re
+"""The client workspace API: customers, points, passes and pushes.
+
+Every route works on the caller's own store (see auth.ready_workspace). Records are looked up by id AND
+store, so another client's id behaves exactly like one that does not exist.
+"""
 import time
 from datetime import datetime, timezone
 
 import segno
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import desc, select
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import desc, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import AppleRegistration, DeliveryEvent, LedgerEntry, Member, PushJob, WalletPass
-from ..services import assets, push
+from ..models import AppleRegistration, DeliveryEvent, LedgerEntry, Member, PushJob, Store, WalletPass
+from ..auth import Me, ready_workspace, signed_in
+from ..services import push
 from ..services.apple_pass import AppleNotConfigured
 from ..services.ledger import LedgerError, post_entry, reconcile, record_test_order
 from ..services.pass_view import build_pass_view, tier_for
 from ..services.wallet import google_save_link, refresh_google_install_state
-from ..tenancy import get_store, get_template
+from ..tenancy import get_template
 from .public import issue_pkpass
 
-router = APIRouter(prefix="/api", tags=["admin"])
-HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+router = APIRouter(prefix="/api", tags=["workspace"], dependencies=[Depends(ready_workspace)])
 
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
-def _member(db: Session, member_id: int) -> Member:
+def _member(db: Session, store: Store, member_id: int) -> Member:
     m = db.get(Member, member_id)
-    if m is None:
+    if m is None or m.store_id != store.id:
         raise HTTPException(404, "member not found")
     return m
 
@@ -44,7 +46,7 @@ def _public_join_url(serial: str) -> str | None:
 
 
 def member_summary(db: Session, m: Member) -> dict:
-    t = get_template(db)
+    t = get_template(db, m.store_id)
     return {"id": m.id, "email": m.email, "first_name": m.first_name, "last_name": m.last_name,
             "name": m.display_name, "serial_number": m.serial_number, "points_balance": m.points_balance,
             "lifetime_points": m.lifetime_points, "tier": tier_for(m.lifetime_points, t.tier_thresholds or {}),
@@ -60,101 +62,13 @@ def event_dict(e: DeliveryEvent) -> dict:
 
 # ---------------------------------------------------------------- status
 @router.get("/status")
-def status(db: Session = Depends(get_db)):
+def status(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     s = get_settings()
-    store = get_store(db)
     return {"store": {"id": store.id, "name": store.name, "domain": store.domain},
             "google_configured": s.google_configured, "apple_configured": s.apple_configured,
             "public_base_url": s.public_base_url or None,
             "public_base_url_https": s.public_base_url.startswith("https://"),
             "app_secret_set": len(s.app_secret_key) >= 32, "points_per_currency_unit": s.points_per_currency_unit}
-
-
-# ---------------------------------------------------------------- pass template
-class PassLocation(BaseModel):
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
-    relevantText: str | None = Field(default=None, max_length=100)
-
-
-class TemplateIn(BaseModel):
-    brand_name: str = Field(min_length=1, max_length=100)
-    program_name: str = Field(min_length=1, max_length=100)
-    description: str = Field(min_length=1, max_length=200)
-    background_color: str
-    foreground_color: str
-    label_color: str
-    balance_label: str = Field(min_length=1, max_length=40)
-    tier_label: str = Field(min_length=1, max_length=40)
-    show_member_name: bool = True
-    show_member_since: bool = True
-    tier_thresholds: dict[str, int]
-    # Passive lock-screen geofences. Empty list = off.
-    pass_locations: list[PassLocation] = Field(default_factory=list, max_length=10)
-    pass_max_distance: int | None = Field(default=None, ge=1, le=100_000)
-
-    @field_validator("background_color", "foreground_color", "label_color")
-    @classmethod
-    def _hex(cls, v: str) -> str:
-        if not HEX.match(v):
-            raise ValueError("must be a #rrggbb color")
-        return v.lower()
-
-    @field_validator("tier_thresholds")
-    @classmethod
-    def _tiers(cls, v: dict[str, int]) -> dict[str, int]:
-        if not v or min(v.values()) != 0 or any(x < 0 for x in v.values()):
-            raise ValueError("tiers need one tier starting at 0 and no negative thresholds")
-        return v
-
-
-def template_dict(t) -> dict:
-    return {k: getattr(t, k) for k in ("brand_name", "program_name", "description", "background_color",
-                                       "foreground_color", "label_color", "balance_label", "tier_label",
-                                       "show_member_name", "show_member_since", "tier_thresholds",
-                                       "pass_locations", "pass_max_distance", "logo_asset",
-                                       "icon_asset", "version")} | {"updated_at": _iso(t.updated_at)}
-
-
-@router.get("/pass-template")
-def get_pass_template(db: Session = Depends(get_db)):
-    return template_dict(get_template(db))
-
-
-@router.put("/pass-template")
-def save_pass_template(body: TemplateIn, db: Session = Depends(get_db)):
-    t = get_template(db)
-    for k, v in body.model_dump(mode="json").items():
-        setattr(t, k, v)
-    t.version += 1
-    t.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    return template_dict(t)
-
-
-@router.post("/pass-template/assets/{kind}")
-async def upload_asset(kind: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
-    if kind not in ("logo", "icon"):
-        raise HTTPException(400, "kind must be logo or icon")
-    try:
-        name = assets.save_upload(kind, await file.read())
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    t = get_template(db)
-    setattr(t, f"{kind}_asset", name)
-    t.version += 1
-    t.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    return template_dict(t)
-
-
-@router.get("/pass-template/preview/{kind}.png")
-def preview_asset(kind: str, db: Session = Depends(get_db)):
-    t = get_template(db)
-    size = (160 * 2, 50 * 2) if kind == "logo" else (58, 58)
-    png = assets.render("logo" if kind == "logo" else "icon", logo_asset=t.logo_asset, icon_asset=t.icon_asset,
-                        brand=t.brand_name, bg=t.background_color, fg=t.foreground_color, size=size)
-    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- members
@@ -166,15 +80,13 @@ class MemberIn(BaseModel):
 
 
 @router.get("/members")
-def list_members(db: Session = Depends(get_db)):
-    store = get_store(db)
+def list_members(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     ms = db.execute(select(Member).where(Member.store_id == store.id).order_by(desc(Member.id))).scalars().all()
     return [member_summary(db, m) for m in ms]
 
 
 @router.post("/members", status_code=201)
-def create_member(body: MemberIn, db: Session = Depends(get_db)):
-    store = get_store(db)
+def create_member(body: MemberIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     m = Member(store_id=store.id, email=body.email.lower(), first_name=body.first_name, last_name=body.last_name,
                external_customer_id=body.external_customer_id)
     db.add(m)
@@ -187,8 +99,8 @@ def create_member(body: MemberIn, db: Session = Depends(get_db)):
 
 
 @router.get("/members/{member_id}")
-def member_detail(member_id: int, db: Session = Depends(get_db)):
-    m = _member(db, member_id)
+def member_detail(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    m = _member(db, store, member_id)
     passes = db.execute(select(WalletPass).where(WalletPass.member_id == m.id)).scalars().all()
     pass_info = {}
     for p in passes:
@@ -217,8 +129,8 @@ def member_detail(member_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/members/{member_id}/qr.svg")
-def member_qr(member_id: int, db: Session = Depends(get_db)):
-    m = _member(db, member_id)
+def member_qr(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    m = _member(db, store, member_id)
     join = _public_join_url(m.serial_number)
     if not join:
         raise HTTPException(409, "PUBLIC_BASE_URL is not set")
@@ -226,8 +138,8 @@ def member_qr(member_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/members/{member_id}/apple.pkpass")
-def member_pkpass(member_id: int, db: Session = Depends(get_db)):
-    m = _member(db, member_id)
+def member_pkpass(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    m = _member(db, store, member_id)
     try:
         data = issue_pkpass(db, m, "admin download")
     except AppleNotConfigured as exc:
@@ -237,8 +149,8 @@ def member_pkpass(member_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/members/{member_id}/google/save-link")
-def member_google_link(member_id: int, db: Session = Depends(get_db)):
-    _member(db, member_id)
+def member_google_link(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _member(db, store, member_id)
     if not get_settings().google_configured:
         raise HTTPException(503, "Google Wallet not configured")
     url, reason = google_save_link(db, member_id)
@@ -248,8 +160,8 @@ def member_google_link(member_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/members/{member_id}/google/refresh")
-def member_google_refresh(member_id: int, db: Session = Depends(get_db)):
-    _member(db, member_id)
+def member_google_refresh(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _member(db, store, member_id)
     return {"has_users": refresh_google_install_state(db, member_id)}
 
 
@@ -262,8 +174,8 @@ class OrderIn(BaseModel):
 
 
 @router.post("/members/{member_id}/orders")
-def add_test_order(member_id: int, body: OrderIn, db: Session = Depends(get_db)):
-    _member(db, member_id)
+def add_test_order(member_id: int, body: OrderIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _member(db, store, member_id)
     order_id = body.external_order_id or f"TEST-{int(time.time() * 1000)}"
     try:
         r = record_test_order(db, member_id=member_id, external_order_id=order_id,
@@ -274,7 +186,7 @@ def add_test_order(member_id: int, body: OrderIn, db: Session = Depends(get_db))
         db.rollback()
         raise HTTPException(exc.status_code, str(exc))
     m = db.get(Member, member_id, populate_existing=True)
-    job = push.enqueue(db, [member_id], None) if body.push and not r.replayed else None
+    job = push.enqueue(db, store.id, [member_id], None) if body.push and not r.replayed else None
     return {"order_id": order_id, "replayed": r.replayed,
             "points_awarded": 0 if (r.entry is None or r.replayed) else r.entry.entry.points,
             "ledger_entry_id": r.entry.entry.id if r.entry else None, "balance": m.points_balance,
@@ -288,8 +200,8 @@ class RedeemIn(BaseModel):
 
 
 @router.post("/members/{member_id}/redeem")
-def redeem(member_id: int, body: RedeemIn, db: Session = Depends(get_db)):
-    _member(db, member_id)
+def redeem(member_id: int, body: RedeemIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _member(db, store, member_id)
     try:
         r = post_entry(db, member_id=member_id, kind="redeem", points=-body.points,
                        idempotency_key=f"redeem:{body.idempotency_key}", source_type="manual_redeem",
@@ -303,8 +215,8 @@ def redeem(member_id: int, body: RedeemIn, db: Session = Depends(get_db)):
 
 
 @router.get("/members/{member_id}/reconcile")
-def member_reconcile(member_id: int, db: Session = Depends(get_db)):
-    _member(db, member_id)
+def member_reconcile(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _member(db, store, member_id)
     return reconcile(db, member_id).__dict__
 
 
@@ -320,8 +232,8 @@ class PushIn(BaseModel):
 
 
 @router.post("/push", status_code=202)
-def push_update(body: PushIn, db: Session = Depends(get_db)):
-    found = set(db.execute(select(Member.id).where(Member.id.in_(body.member_ids))).scalars())
+def push_update(body: PushIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    found = set(db.execute(select(Member.id).where(Member.id.in_(body.member_ids), Member.store_id == store.id)).scalars())
     missing = [i for i in body.member_ids if i not in found]
     if missing:
         raise HTTPException(404, f"unknown members: {missing}")
@@ -332,14 +244,14 @@ def push_update(body: PushIn, db: Session = Depends(get_db)):
         for m in db.execute(select(Member).where(Member.id.in_(body.member_ids))).scalars():
             m.pass_relevant_date = None if body.clear_relevant_date else when
         db.commit()
-    job = push.enqueue(db, body.member_ids, (body.message or "").strip() or None)
+    job = push.enqueue(db, store.id, body.member_ids, (body.message or "").strip() or None)
     return {"job_id": job.id, "status": job.status}
 
 
 @router.get("/push/{job_id}")
-def push_status(job_id: int, db: Session = Depends(get_db)):
+def push_status(job_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     job = db.get(PushJob, job_id)
-    if job is None:
+    if job is None or job.store_id != store.id:
         raise HTTPException(404, "job not found")
     evs = db.execute(select(DeliveryEvent).where(DeliveryEvent.job_id == job_id)
                      .order_by(DeliveryEvent.id)).scalars().all()
@@ -349,8 +261,12 @@ def push_status(job_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/events")
-def list_events(member_id: int | None = None, limit: int = 100, db: Session = Depends(get_db)):
-    q = select(DeliveryEvent).order_by(desc(DeliveryEvent.id)).limit(min(limit, 500))
+def list_events(member_id: int | None = None, limit: int = 100, me: Me = Depends(signed_in), store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    # Callbacks we cannot match to a client have no store; only the admin sees those.
+    mine = DeliveryEvent.store_id == store.id
+    if me.user.is_admin:
+        mine = or_(mine, DeliveryEvent.store_id.is_(None))
+    q = select(DeliveryEvent).where(mine).order_by(desc(DeliveryEvent.id)).limit(min(limit, 500))
     if member_id is not None:
         q = q.where(DeliveryEvent.member_id == member_id)
     return [event_dict(e) for e in db.execute(q).scalars()]

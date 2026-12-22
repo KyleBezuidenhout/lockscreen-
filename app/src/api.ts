@@ -1,39 +1,77 @@
-// Client for the internal wallet-slice backend (admin API on 127.0.0.1:8000, no auth).
-export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
+// Same-origin API client. The session lives in an HTTP-only cookie the page cannot read.
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers: init?.body instanceof FormData ? init?.headers : { 'Content-Type': 'application/json', ...init?.headers } })
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const form = body instanceof FormData
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method, credentials: 'same-origin',
+      headers: body && !form ? { 'Content-Type': 'application/json' } : undefined,
+      body: form ? body : body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch { throw new ApiError(0, 'Cannot reach the server. Check your connection and try again.') }
   if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try { const body = await res.json(); detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail ?? body) } catch { /* not json */ }
-    throw new Error(detail)
+    let message = res.status >= 500 ? 'The server had a problem. Try again in a moment.' : `Request failed (${res.status})`
+    try {
+      const { detail } = await res.json()
+      if (typeof detail === 'string') message = detail
+      else if (Array.isArray(detail) && detail[0]) message = `${String(detail[0].loc?.at(-1) ?? '').replaceAll('_', ' ')}: ${String(detail[0].msg).replace('Value error, ', '')}`
+    } catch { /* not json */ }
+    throw new ApiError(res.status, message)
   }
   return res.json() as Promise<T>
 }
 
-export type Status = { store: { name: string; domain: string }; google_configured: boolean; apple_configured: boolean; public_base_url: string | null; public_base_url_https: boolean; app_secret_set: boolean; points_per_currency_unit: number }
-export type Template = { brand_name: string; program_name: string; description: string; background_color: string; foreground_color: string; label_color: string; balance_label: string; tier_label: string; show_member_name: boolean; show_member_since: boolean; tier_thresholds: Record<string, number>; logo_asset: string | null; icon_asset: string | null; version: number; updated_at: string }
-export type MemberSummary = { id: number; email: string; first_name: string; last_name: string; name: string; serial_number: string; points_balance: number; lifetime_points: number; tier: string; pass_message: string | null; created_at: string }
-export type WalletEvent = { id: number; job_id: number | null; member_id: number | null; platform: string; action: string; outcome: 'confirmed' | 'failed' | 'skipped' | 'info'; detail: string; created_at: string }
-export type PassInfo = { identifier: string; confirmed_balance: number | null; confirmed_at: string | null; content_updated_at: string; google_has_users: boolean | null; registered_devices: number }
-export type LedgerRow = { id: number; kind: string; points: number; balance_after: number; idempotency_key: string; source_type: string; source_id: string; note: string; created_at: string }
-export type MemberDetail = MemberSummary & { passes: Partial<Record<'apple' | 'google', PassInfo>>; reconciliation: { cached_balance: number; ledger_sum: number; last_balance_after: number; ok: boolean }; ledger: LedgerRow[]; events: WalletEvent[]; install: { join_url: string | null; qr_svg: string | null; apple_pkpass: string } }
-export type OrderResult = { order_id: string; replayed: boolean; points_awarded: number; balance: number; push_job_id: number | null }
-export type PushJob = { id: number; status: 'queued' | 'running' | 'done' | 'error'; member_ids: number[]; message: string | null; events: WalletEvent[]; summary: unknown }
+export type Me = { email: string; name: string; is_admin: boolean; client: { id: number; name: string; status: string; onboarded: boolean } | null }
+export type InviteInfo = { kind: 'client' | 'reset' | 'admin'; email: string; business_name: string }
+export type ClientRow = { id: number; name: string; email: string | null; status: string; onboarded: boolean; customers: number; published_at: string | null; google_live: boolean; google_error: string | null }
+export type InviteRow = { id: number; email: string; business_name: string; expires_at: string; expired: boolean }
+export type Link = { email: string; link: string; expires_at: string }
+export type Business = { brand_name: string; website: string; support_email: string; about: string; consent: boolean; onboarded: boolean }
+export type Design = {
+  brand_name: string; program_name: string; description: string; background_color: string; foreground_color: string; label_color: string
+  balance_label: string; tier_label: string; show_balance: boolean; show_tier: boolean; show_member_name: boolean; show_member_since: boolean
+  tier_thresholds: Record<string, number>; custom_fields: { label: string; value: string }[]
+  logo_asset: string | null; icon_asset: string | null; hero_asset: string | null
+}
+export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; apple: { available: boolean } }
+export type Customer = { id: number; email: string; name: string; points_balance: number; tier: string; updates_suppressed: boolean; created_at: string }
+export type WalletEvent = { id: number; platform: string; action: string; outcome: 'confirmed' | 'failed' | 'skipped' | 'info'; detail: string; created_at: string }
+export type CustomerDetail = Customer & { passes: { google?: { google_has_users: boolean | null; google_removed_at: string | null } }; events: WalletEvent[]; install: { join_url: string | null; qr_svg: string | null } }
+export type PushJob = { id: number; status: 'queued' | 'running' | 'done' | 'error'; events: WalletEvent[] }
 
 export const api = {
-  status: () => call<Status>('/api/status'),
-  template: () => call<Template>('/api/pass-template'),
-  saveTemplate: (t: Omit<Template, 'logo_asset' | 'icon_asset' | 'version' | 'updated_at'>) => call<Template>('/api/pass-template', { method: 'PUT', body: JSON.stringify(t) }),
-  uploadAsset: (kind: 'logo' | 'icon', file: File) => { const fd = new FormData(); fd.append('file', file); return call<Template>(`/api/pass-template/assets/${kind}`, { method: 'POST', body: fd }) },
-  members: () => call<MemberSummary[]>('/api/members'),
-  member: (id: number) => call<MemberDetail>(`/api/members/${id}`),
-  createMember: (body: { email: string; first_name: string; last_name: string }) => call<MemberSummary>('/api/members', { method: 'POST', body: JSON.stringify(body) }),
-  addOrder: (id: number, body: { external_order_id?: string; total: number }) => call<OrderResult>(`/api/members/${id}/orders`, { method: 'POST', body: JSON.stringify(body) }),
-  googleSaveLink: (id: number) => call<{ save_url: string }>(`/api/members/${id}/google/save-link`, { method: 'POST' }),
-  googleRefresh: (id: number) => call<{ has_users: boolean | null }>(`/api/members/${id}/google/refresh`, { method: 'POST' }),
-  push: (member_ids: number[], message?: string) => call<{ job_id: number }>('/api/push', { method: 'POST', body: JSON.stringify({ member_ids, message: message || null }) }),
-  pushJob: (id: number) => call<PushJob>(`/api/push/${id}`),
+  me: () => call<Me>('GET', '/auth/me'),
+  login: (email: string, password: string) => call('POST', '/auth/login', { email, password }),
+  logout: () => call('POST', '/auth/logout'),
+  invite: (token: string) => call<InviteInfo>('POST', '/auth/invite', { token }),
+  accept: (token: string, name: string, password: string) => call('POST', '/auth/invite/accept', { token, name, password }),
+  clients: () => call<{ clients: ClientRow[]; invites: InviteRow[] }>('GET', '/admin/clients'),
+  sendInvite: (email: string, business_name: string) => call<Link>('POST', '/admin/invites', { email, business_name }),
+  revokeInvite: (id: number) => call('DELETE', `/admin/invites/${id}`),
+  openClient: (id: number) => call<Me>('POST', `/admin/clients/${id}/open`),
+  closeClient: () => call<Me>('POST', '/admin/close'),
+  setActive: (id: number, active: boolean) => call('POST', `/admin/clients/${id}/status`, { active }),
+  resetLink: (id: number) => call<Link>('POST', `/admin/clients/${id}/reset-link`),
+  business: () => call<Business>('GET', '/business'),
+  saveBusiness: (b: Omit<Business, 'onboarded'>) => call<Business>('PUT', '/business', b),
+  studio: () => call<Studio>('GET', '/studio'),
+  saveDraft: (d: Design) => call<Studio>('PUT', '/studio/draft', d),
+  discardDraft: () => call<Studio>('DELETE', '/studio/draft'),
+  publish: () => call<Studio>('POST', '/studio/publish'),
+  upload: (kind: 'logo' | 'hero', file: File) => { const f = new FormData(); f.append('file', file); return call<{ name: string }>('POST', `/studio/assets/${kind}`, f) },
+  testPass: () => call<{ url: string; qr: string }>('POST', '/studio/test-pass'),
+  customers: () => call<Customer[]>('GET', '/members'),
+  customer: (id: number) => call<CustomerDetail>('GET', `/members/${id}`),
+  addCustomer: (b: { email: string; first_name: string; last_name: string }) => call<Customer>('POST', '/members', b),
+  addPoints: (id: number, total: number) => call<{ balance: number }>('POST', `/members/${id}/orders`, { total }),
+  refreshGoogle: (id: number) => call('POST', `/members/${id}/google/refresh`),
+  push: (member_ids: number[], message: string) => call<{ job_id: number }>('POST', '/push', { member_ids, message: message || null }),
+  pushJob: (id: number) => call<PushJob>('GET', `/push/${id}`),
 }
 
-export const assetUrl = (path: string) => `${API_URL}${path}`
+export const assetUrl = (name: string | null) => (name ? `/api/studio/assets/${name}` : null)

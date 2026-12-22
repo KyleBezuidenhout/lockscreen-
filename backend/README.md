@@ -2,7 +2,7 @@
 
 A thin vertical slice used to prove one thing: we can put a **real** Apple Wallet and Google Wallet
 loyalty pass on a physical phone, show a points balance on it, and push an update that changes that
-balance on the device. Single tenant, no auth, localhost only. **Not production.**
+balance on the device. Invite-only accounts, one Google class per client. **Not production yet.**
 
 Out of scope by design: auth, billing, Shopify OAuth/webhooks, Klaviyo, automation, analytics,
 R2 (assets are on local disk), Redis/durable workers.
@@ -10,7 +10,7 @@ R2 (assets are on local disk), Redis/durable workers.
 ## How it fits together
 
 ```
-React app (5173) ──► admin API  127.0.0.1:8000   no auth: never expose this
+React app (5173) ──► admin API  127.0.0.1:8000   login required
                      public app 127.0.0.1:8001   ◄── HTTPS tunnel ◄── phones
                          │                          (install page, .pkpass, Apple web
                          ▼                           service, Google logo)
@@ -136,6 +136,8 @@ No separate APNs key or `.p8` is needed or used.
 
 ## Run it
 
+Set `ADMIN_EMAIL` in `.env`, then create the admin password with `.venv/bin/python -m app.admin_link`. Clients join only through invites sent from that account.
+
 ```bash
 cd backend
 ./scripts/db.sh                                   # or: docker compose up -d
@@ -173,7 +175,7 @@ docker exec wallet-slice-pg psql -U wallet -c "create database wallet_test"   # 
 .venv/bin/python -m pytest -q
 ```
 
-72 tests, against real Postgres, including:
+98 tests, against real Postgres, including:
 - the ledger, including 8 concurrent replays of one order (exactly one award)
 - `.pkpass` structure, plus the PKCS#7 signature checked with `openssl smime -verify` against a test CA
 - the full Apple web-service flow: register (2 devices), updated serials, push, fetch, 304, unregister

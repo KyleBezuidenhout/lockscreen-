@@ -14,7 +14,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import LedgerEntry, Member, Order
-from ..tenancy import get_store
 
 
 class LedgerError(Exception):
@@ -50,11 +49,11 @@ def post_entry(db: Session, *, member_id: int, kind: str, points: int, idempoten
         raise LedgerError(f"unknown kind {kind}")
     if kind == "earn" and points <= 0 or kind == "redeem" and points >= 0:
         raise LedgerError("earn must be positive and redeem negative")
-    store = get_store(db)
     member = lock_member(db, member_id)
+    store_id = member.store_id
 
     def find_existing() -> LedgerEntry | None:
-        return db.execute(select(LedgerEntry).where(LedgerEntry.store_id == store.id,
+        return db.execute(select(LedgerEntry).where(LedgerEntry.store_id == store_id,
                                                     LedgerEntry.idempotency_key == idempotency_key)).scalar_one_or_none()
 
     existing = find_existing()
@@ -66,7 +65,7 @@ def post_entry(db: Session, *, member_id: int, kind: str, points: int, idempoten
     new_balance = member.points_balance + points
     if new_balance < 0:
         raise InsufficientPoints(f"balance {member.points_balance} is too low for {points}")
-    entry = LedgerEntry(store_id=store.id, member_id=member_id, kind=kind, points=points, balance_after=new_balance,
+    entry = LedgerEntry(store_id=store_id, member_id=member_id, kind=kind, points=points, balance_after=new_balance,
                         idempotency_key=idempotency_key, source_type=source_type, source_id=source_id, note=note)
     try:
         with db.begin_nested():
@@ -95,13 +94,12 @@ class OrderResult:
 def record_test_order(db: Session, *, member_id: int, external_order_id: str, total_cents: int, currency: str,
                       points_per_unit: int) -> OrderResult:
     """Stand-in for a Shopify orders/paid webhook. Replaying the same order id awards nothing."""
-    store = get_store(db)
-    lock_member(db, member_id)
-    order = db.execute(select(Order).where(Order.store_id == store.id,
+    store_id = lock_member(db, member_id).store_id
+    order = db.execute(select(Order).where(Order.store_id == store_id,
                                            Order.external_order_id == external_order_id)).scalar_one_or_none()
     replayed = order is not None
     if order is None:
-        order = Order(store_id=store.id, member_id=member_id, external_order_id=external_order_id,
+        order = Order(store_id=store_id, member_id=member_id, external_order_id=external_order_id,
                       total_cents=total_cents, currency=currency)
         try:
             with db.begin_nested():

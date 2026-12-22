@@ -141,10 +141,11 @@ def test_relevant_date_and_locations_ride_on_the_pass_without_a_push(client, mem
     p = pass_json()
     assert "relevantDate" not in p and "locations" not in p  # off until configured
 
-    t = client.get("/api/pass-template").json()
+    t = client.get("/api/studio").json()["design"]
     t |= {"pass_locations": [{"latitude": -26.2041, "longitude": 28.0473, "relevantText": "Pop in"}],
           "pass_max_distance": 500}
-    assert client.put("/api/pass-template", json=t).status_code == 200
+    assert client.put("/api/studio/draft", json=t).status_code == 200
+    assert client.post("/api/studio/publish").status_code == 200
 
     r = client.post("/api/push", json={"member_ids": [member["id"]],
                                        "relevant_date": "2026-12-24T09:00:00+02:00"})

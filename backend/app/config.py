@@ -28,7 +28,12 @@ class Settings(BaseSettings):
     storage_dir: Path = BACKEND_DIR / "storage"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # Single tenant, hardcoded for this slice.
+    # The only address that can ever hold the admin account. Clients join by its invites only.
+    admin_email: str = ""
+    # Where the web app is served. Invite links point here. HTTPS turns on Secure cookies.
+    app_base_url: str = "http://localhost:5173"
+
+    # Superwave's own workspace, created on first start.
     org_name: str = "Maison Noir (internal test)"
     store_name: str = "Maison Noir"
     store_domain: str = "maisonnoir.test"
@@ -78,7 +83,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return [o.strip() for o in f"{self.cors_origins},{self.app_base_url}".split(",") if o.strip()]
 
     @property
     def google_configured(self) -> bool:

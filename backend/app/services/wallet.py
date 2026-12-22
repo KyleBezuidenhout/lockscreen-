@@ -6,12 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import AppleDevice, AppleRegistration, Member, WalletPass
+from ..models import AppleDevice, AppleRegistration, Member, PassTemplate, Store, WalletPass
 from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
 from . import events
 from .google_wallet import GoogleResult, GoogleWalletClient
-from .pass_view import build_pass_view
+from .pass_view import PassView, build_pass_view
 
 # Factories are module-level so tests can swap in fakes.
 _google_client: GoogleWalletClient | None = None
@@ -76,25 +76,72 @@ def google_callback_url() -> str | None:
     return f"{base}/google/v1/callback/{google_callback_token()}" if base else None
 
 
-def google_logo_url(version: int) -> str:
+def google_logo_url(t: PassTemplate) -> str:
+    """Google fetches this itself. Each client has its own address, keyed by its class."""
     s = get_settings()
-    if s.google_program_logo_url:
+    own = t.google_class_suffix in (None, s.google_class_suffix)
+    if own and s.google_program_logo_url:
         return s.google_program_logo_url
     base = s.public_base_url.rstrip("/")
     if not base.startswith("https://"):
         raise RuntimeError("Google needs a public HTTPS logo URL: set PUBLIC_BASE_URL (tunnel) or "
                            "GOOGLE_PROGRAM_LOGO_URL")
-    return f"{base}/brand/google-logo.png?v={version}"
+    path = "google-logo.png" if own else f"{t.google_class_suffix}/logo.png"
+    return f"{base}/brand/{path}?v={t.version}"
 
 
-def _record_google(db: Session, res: GoogleResult, member_id: int | None, job_id: int | None, what: str) -> None:
+def google_hero_url(t: PassTemplate) -> str | None:
+    base = get_settings().public_base_url.rstrip("/")
+    return f"{base}/brand/{t.google_class_suffix}/banner.png?v={t.version}" if t.hero_asset else None
+
+
+def class_view(db: Session, t: PassTemplate) -> PassView:
+    """The class half of a pass, for publishing before a client has any customers."""
+    return PassView(serial_number="", brand_name=t.brand_name, program_name=t.program_name,
+                    description=t.description, background_color=t.background_color,
+                    foreground_color=t.foreground_color, label_color=t.label_color, balance=0,
+                    balance_label=t.balance_label, tier="", tier_label=t.tier_label,
+                    member_name="-" if t.show_member_name else None,
+                    member_since="-" if t.show_member_since else None, barcode_value="", message=None,
+                    template_version=t.version, hero_asset=t.hero_asset, show_balance=t.show_balance,
+                    show_tier=t.show_tier, custom_fields=list(t.custom_fields or []),
+                    google_class_suffix=t.google_class_suffix, website=db.get(Store, t.store_id).website)
+
+
+def sync_class(db: Session, t: PassTemplate, *, member_id: int | None = None, job_id: int | None = None) -> str:
+    """Create or update this client's Google class from what is published. Safe to retry.
+    Returns "" on success, else the reason."""
+    callback_url = google_callback_url()
+    version, client = t.version, google_client()
+    try:
+        logo = google_logo_url(t)
+    except RuntimeError as exc:
+        t.google_error = str(exc)
+        events.record(db, platform="google", action="upsert_class", outcome="failed", member_id=member_id,
+                      job_id=job_id, store_id=t.store_id, detail=str(exc))
+        db.commit()
+        return str(exc)
+    res = client.upsert_class(class_view(db, t), logo, callback_url, google_hero_url(t))
+    _record_google(db, res, member_id, job_id,
+                   f"class {client.class_id_for(t.google_class_suffix)} v{version} "
+                   f"(save/delete callbacks {'on' if callback_url else 'OFF - no HTTPS PUBLIC_BASE_URL'})",
+                   store_id=t.store_id)
+    if res.ok:
+        t.google_class_synced_version, t.google_callback_synced_url = version, callback_url
+    t.google_error = None if res.ok else (res.error or f"HTTP {res.status}")
+    db.commit()
+    return t.google_error or ""
+
+
+def _record_google(db: Session, res: GoogleResult, member_id: int | None, job_id: int | None, what: str,
+                   store_id: int | None = None) -> None:
     if res.ok:
         events.record(db, platform="google", action=res.action, outcome="confirmed", member_id=member_id,
-                      job_id=job_id, detail=f"Google API {res.status}: {what}")
+                      job_id=job_id, store_id=store_id, detail=f"Google API {res.status}: {what}")
     else:
         kind = "quota exceeded" if res.quota_exceeded else "API error"
         events.record(db, platform="google", action=res.action, outcome="failed", member_id=member_id, job_id=job_id,
-                      detail=f"Google {kind} (HTTP {res.status}): {res.error}. Nothing was delivered.")
+                      store_id=store_id, detail=f"Google {kind} (HTTP {res.status}): {res.error}. Nothing was delivered.")
 
 
 def google_sync(db: Session, member_id: int, *, job_id: int | None = None, message: str | None = None,
@@ -109,32 +156,23 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
         db.commit()
         return out
     member = db.get(Member, member_id)
-    template = get_template(db)
+    template = get_template(db, member.store_id)
+    blocked = ("client is suspended" if db.get(Store, member.store_id).status != "active" else
+               "" if template.published_at else "pass design has not been published yet")
+    if blocked:
+        events.record(db, platform="google", action="sync", outcome="skipped", member_id=member_id, job_id=job_id,
+                      detail=f"Nothing sent: {blocked}")
+        db.commit()
+        return out
     p = ensure_pass(db, member, "google")
     view = build_pass_view(db, member_id, template)
     db.commit()  # release any row locks before network calls
     client = google_client()
 
-    callback_url = google_callback_url()
     if (template.google_class_synced_version != template.version
-            or template.google_callback_synced_url != callback_url):
-        try:
-            logo = google_logo_url(template.version)
-        except RuntimeError as exc:
-            events.record(db, platform="google", action="upsert_class", outcome="failed", member_id=member_id,
-                          job_id=job_id, detail=str(exc))
-            db.commit()
+            or template.google_callback_synced_url != google_callback_url()):
+        if sync_class(db, template, member_id=member_id, job_id=job_id):
             return out
-        res = client.upsert_class(view, logo, callback_url)
-        _record_google(db, res, member_id, job_id,
-                       f"class {client.class_id} v{template.version} "
-                       f"(save/delete callbacks {'on' if callback_url else 'OFF - no HTTPS PUBLIC_BASE_URL'})")
-        if not res.ok:
-            db.commit()
-            return out
-        template.google_class_synced_version = template.version
-        template.google_callback_synced_url = callback_url
-        db.commit()
 
     res = client.upsert_object(view)
     _record_google(db, res, member_id, job_id, f"object balance={view.balance} tier={view.tier}")

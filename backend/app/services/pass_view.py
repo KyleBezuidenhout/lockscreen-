@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from ..models import Member, PassTemplate
+from ..models import Member, PassTemplate, Store
 from ..tenancy import get_template
 from .consent import stop_url
 
@@ -35,6 +35,12 @@ class PassView:
     max_distance: int | None = None
     logo_asset: str | None = None
     icon_asset: str | None = None
+    hero_asset: str | None = None
+    show_balance: bool = True
+    show_tier: bool = True
+    custom_fields: list[dict] = field(default_factory=list)
+    google_class_suffix: str | None = None
+    website: str = ""
     extra: dict = field(default_factory=dict)
 
 
@@ -49,7 +55,7 @@ def tier_for(lifetime_points: int, thresholds: dict) -> str:
 def build_pass_view(db: Session, member_id: int, template: PassTemplate | None = None) -> PassView:
     """Reads from the database (not from an in-memory object), so it reflects committed ledger state."""
     member = db.get(Member, member_id, populate_existing=True)
-    t = template or get_template(db)
+    t = template or get_template(db, member.store_id)
     return PassView(
         serial_number=member.serial_number,
         brand_name=t.brand_name,
@@ -73,4 +79,10 @@ def build_pass_view(db: Session, member_id: int, template: PassTemplate | None =
         max_distance=t.pass_max_distance,
         logo_asset=t.logo_asset,
         icon_asset=t.icon_asset,
+        hero_asset=t.hero_asset,
+        show_balance=t.show_balance,
+        show_tier=t.show_tier,
+        custom_fields=list(t.custom_fields or []),
+        google_class_suffix=t.google_class_suffix,
+        website=db.get(Store, member.store_id).website,
     )

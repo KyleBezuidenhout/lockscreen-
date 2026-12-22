@@ -49,6 +49,25 @@ def _localized(value: str) -> dict:
     return {"defaultValue": {"language": "en-US", "value": value}}
 
 
+def front_fields(view: PassView) -> list[str]:
+    """What shows on the card face, in order. app/src/PassPreview.tsx mirrors this: change both."""
+    fields = ["object.loyaltyPoints.balance"] if view.show_balance else []
+    ids = [i for i, on in (("tier", view.show_tier), ("member_name", view.member_name),
+                           ("member_since", view.member_since)) if on]
+    ids += [f"custom_{i}" for i in range(len(view.custom_fields))]
+    return (fields + [f"object.textModulesData['{i}']" for i in ids])[:6]
+
+
+def card_rows(fields: list[str]) -> list[dict]:
+    """Google recommends at most two rows, and a row holds one to three items."""
+    size = 3 if len(fields) > 4 or len(fields) == 3 else 2
+    keys = {1: ("item",), 2: ("startItem", "endItem"), 3: ("startItem", "middleItem", "endItem")}
+    kinds = {1: "oneItem", 2: "twoItems", 3: "threeItems"}
+    rows = [fields[i:i + size] for i in range(0, len(fields), size)]
+    return [{kinds[len(r)]: {k: {"firstValue": {"fields": [{"fieldPath": p}]}}
+                             for k, p in zip(keys[len(r)], r)}} for r in rows]
+
+
 class GoogleWalletClient:
     def __init__(self, settings: Settings | None = None, session: Any = None):
         self.s = settings or get_settings()
@@ -66,22 +85,33 @@ class GoogleWalletClient:
     # ids
     @property
     def class_id(self) -> str:
+        """Superwave's own class. Clients each have theirs: see class_id_for."""
         return f"{self.s.google_issuer_id}.{self.s.google_class_suffix}"
+
+    def class_id_for(self, suffix: str | None) -> str:
+        return f"{self.s.google_issuer_id}.{suffix}" if suffix else self.class_id
 
     def object_id(self, serial_number: str) -> str:
         return f"{self.s.google_issuer_id}.{serial_number}"
 
     # payloads (pure functions of the shared PassView)
-    def class_payload(self, view: PassView, logo_url: str, callback_url: str | None = None) -> dict:
+    def class_payload(self, view: PassView, logo_url: str, callback_url: str | None = None,
+                      hero_url: str | None = None) -> dict:
         payload = {
-            "id": self.class_id,
+            "id": self.class_id_for(view.google_class_suffix),
             "issuerName": view.brand_name,
             "programName": view.program_name,
             "programLogo": {"sourceUri": {"uri": logo_url}, "contentDescription": _localized(view.brand_name)},
             "hexBackgroundColor": view.background_color,
             "reviewStatus": "UNDER_REVIEW",
             "multipleDevicesAndHoldersAllowedStatus": "ONE_USER_ALL_DEVICES",
+            # Explicit nulls so removing the banner or website in the studio clears it at Google.
+            "heroImage": {"sourceUri": {"uri": hero_url}, "contentDescription": _localized(view.description)}
+            if hero_url else None,
+            "homepageUri": {"uri": view.website, "description": "Website"} if view.website else None,
         }
+        rows = card_rows(front_fields(view))
+        payload["classTemplateInfo"] = {"cardTemplateOverride": {"cardRowTemplateInfos": rows}} if rows else None
         if callback_url:
             # Google calls this on every save and delete of an object in this class. Without it the
             # only removal signal is `hasUsers`, which we would see late and only when we next sync.
@@ -89,16 +119,22 @@ class GoogleWalletClient:
         return payload
 
     def object_payload(self, view: PassView) -> dict:
-        modules = [{"id": "tier", "header": view.tier_label.title(), "body": view.tier}]
+        modules = []
+        if view.show_tier:
+            modules.append({"id": "tier", "header": view.tier_label, "body": view.tier})
+        if view.member_name:
+            modules.append({"id": "member_name", "header": "Name", "body": view.member_name})
         if view.member_since:
             modules.append({"id": "member_since", "header": "Member since", "body": view.member_since})
+        modules += [{"id": f"custom_{i}", "header": f["label"], "body": f["value"]}
+                    for i, f in enumerate(view.custom_fields)]
         payload = {
             "id": self.object_id(view.serial_number),
-            "classId": self.class_id,
+            "classId": self.class_id_for(view.google_class_suffix),
             "state": "ACTIVE",
             "accountId": view.serial_number[:16],
             "accountName": view.member_name or "Member",
-            "loyaltyPoints": {"label": view.balance_label.title(), "balance": {"int": view.balance}},
+            "loyaltyPoints": {"label": view.balance_label, "balance": {"int": view.balance}},
             "barcode": {"type": "QR_CODE", "value": view.barcode_value, "alternateText": view.serial_number[:8]},
             "textModulesData": modules,
         }
@@ -130,8 +166,10 @@ class GoogleWalletClient:
             return res
         return got
 
-    def upsert_class(self, view: PassView, logo_url: str, callback_url: str | None = None) -> GoogleResult:
-        return self._upsert("loyaltyClass", self.class_id, self.class_payload(view, logo_url, callback_url))
+    def upsert_class(self, view: PassView, logo_url: str, callback_url: str | None = None,
+                     hero_url: str | None = None) -> GoogleResult:
+        return self._upsert("loyaltyClass", self.class_id_for(view.google_class_suffix),
+                            self.class_payload(view, logo_url, callback_url, hero_url))
 
     def upsert_object(self, view: PassView) -> GoogleResult:
         return self._upsert("loyaltyObject", self.object_id(view.serial_number), self.object_payload(view))

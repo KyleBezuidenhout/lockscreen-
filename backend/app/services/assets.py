@@ -1,13 +1,16 @@
 """Brand assets on local disk (STORAGE_DIR/assets). Images are normalized to PNG."""
 import io
+import re
 import uuid
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from ..config import get_settings
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_PIXELS = 40_000_000
+BANNER_SIZE = (1032, 812)  # Google's recommended hero image
 
 
 def assets_dir() -> Path:
@@ -16,16 +19,21 @@ def assets_dir() -> Path:
     return d
 
 
-def save_upload(kind: str, data: bytes) -> str:
+def save_upload(store_id: int, kind: str, data: bytes) -> str:
     if len(data) > MAX_UPLOAD_BYTES:
         raise ValueError("image is larger than 5 MB")
     try:
         img = Image.open(io.BytesIO(data))
+        if img.width * img.height > MAX_PIXELS:
+            raise ValueError("image has too many pixels")
         img.load()
+    except ValueError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise ValueError("not a readable image") from exc
     img = img.convert("RGBA")
-    name = f"{kind}-{uuid.uuid4().hex[:12]}.png"
+    img.thumbnail((2400, 2400), Image.LANCZOS)
+    name = f"s{store_id}-{kind}-{uuid.uuid4().hex[:12]}.png"
     img.save(assets_dir() / name, "PNG")
     return name
 
@@ -90,3 +98,13 @@ def render(kind: str, *, logo_asset: str | None, icon_asset: str | None, brand: 
         base.paste(inner, ((size[0] - inner.width) // 2, (size[1] - inner.height) // 2), inner)
         return png_bytes(base)
     return png_bytes(fit(src, size))
+
+
+def owned_by(store_id: int, name: str | None) -> bool:
+    """Uploads carry their client's id, so a client can only ever reference its own files."""
+    return not name or bool(re.fullmatch(rf"s{store_id}-(logo|icon|hero)-[0-9a-f]{{12}}\.png", name))
+
+
+def banner(name: str | None) -> bytes | None:
+    src = load_asset(name)
+    return png_bytes(ImageOps.fit(src, BANNER_SIZE, Image.LANCZOS)) if src else None

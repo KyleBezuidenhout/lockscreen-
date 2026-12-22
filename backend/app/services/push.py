@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
-from ..models import Member, PushJob
+from ..models import Member, PushJob, Store
 from . import events
 from .ledger import reconcile
 from .wallet import apple_signal, google_sync
@@ -20,8 +20,9 @@ _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wallet-push")
 RUN_INLINE = False  # tests set this to run jobs synchronously
 
 
-def enqueue(db: Session, member_ids: list[int], message: str | None) -> PushJob:
-    job = PushJob(member_ids=list(dict.fromkeys(member_ids)), message=message or None, status="queued")
+def enqueue(db: Session, store_id: int, member_ids: list[int], message: str | None, *,
+            silent: bool = False) -> PushJob:
+    job = PushJob(silent=silent, store_id=store_id, member_ids=list(dict.fromkeys(member_ids)), message=message or None, status="queued")
     db.add(job)
     db.commit()
     if RUN_INLINE:
@@ -33,8 +34,10 @@ def enqueue(db: Session, member_ids: list[int], message: str | None) -> PushJob:
 
 def _push_member(db: Session, job: PushJob, member_id: int) -> dict:
     member = db.get(Member, member_id)
-    if member is None:
+    if member is None or member.store_id != job.store_id:
         return {"member_id": member_id, "error": "member not found"}
+    if db.get(Store, member.store_id).status != "active":
+        return {"member_id": member_id, "error": "client is suspended"}
     rec = reconcile(db, member_id)
     if not rec.ok:
         for platform in ("google", "apple"):
@@ -46,6 +49,9 @@ def _push_member(db: Session, job: PushJob, member_id: int) -> dict:
     if job.message:
         member.pass_message = job.message
         db.commit()
+    if job.silent:
+        g = google_sync(db, member_id, job_id=job.id, allow_notify=False)
+        return {"member_id": member_id, "google": g}
     g = google_sync(db, member_id, job_id=job.id, message=job.message)
     a = apple_signal(db, member_id, job_id=job.id)
     return {"member_id": member_id, "balance": member.points_balance, "google": g, "apple": a}
