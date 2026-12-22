@@ -13,6 +13,8 @@ from ..db import SessionLocal
 from ..models import Member, PushJob, Store
 from . import events
 from .ledger import reconcile
+from .pass_view import build_pass_view
+from .updates import personal, with_link
 from .wallet import apple_signal, google_sync
 
 log = logging.getLogger("wallet.push")
@@ -25,11 +27,15 @@ def enqueue(db: Session, store_id: int, member_ids: list[int], message: str | No
     job = PushJob(silent=silent, store_id=store_id, member_ids=list(dict.fromkeys(member_ids)), message=message or None, status="queued")
     db.add(job)
     db.commit()
-    if RUN_INLINE:
-        run_job(job.id)
-    else:
-        _executor.submit(run_job, job.id)
+    submit(job.id)
     return job
+
+
+def submit(job_id: int) -> None:
+    if RUN_INLINE:
+        run_job(job_id)
+    else:
+        _executor.submit(run_job, job_id)
 
 
 def _push_member(db: Session, job: PushJob, member_id: int) -> dict:
@@ -46,13 +52,15 @@ def _push_member(db: Session, job: PushJob, member_id: int) -> dict:
                                  "refusing to push")
         db.commit()
         return {"member_id": member_id, "error": "ledger mismatch"}
-    if job.message:
-        member.pass_message = job.message
+    facts = build_pass_view(db, member_id).facts
+    text = personal(job.message, facts) if job.message else None
+    if text:
+        member.pass_message = text[:300]
         db.commit()
+    g = google_sync(db, member_id, job_id=job.id, message=with_link(text, job.link) if text else None,
+                    title=personal(job.title, facts) if job.title else None, allow_notify=not job.silent)
     if job.silent:
-        g = google_sync(db, member_id, job_id=job.id, allow_notify=False)
         return {"member_id": member_id, "google": g}
-    g = google_sync(db, member_id, job_id=job.id, message=job.message)
     a = apple_signal(db, member_id, job_id=job.id)
     return {"member_id": member_id, "balance": member.points_balance, "google": g, "apple": a}
 

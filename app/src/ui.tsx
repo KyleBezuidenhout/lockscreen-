@@ -29,10 +29,10 @@ export function CopyButton({ text, label = 'Copy link' }: { text: string; label?
   return <button type="button" className="btn" onClick={async () => { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2000) }}>{done ? <Check size={16} /> : <Copy size={16} />}{done ? 'Copied' : label}</button>
 }
 
-export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current; d?.showModal(); d?.querySelector<HTMLElement>('form input, form textarea')?.focus(); return () => d?.close() }, [])
-  return <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }} onMouseDown={(e) => { if (e.target === ref.current) onClose() }}>
+  return <dialog ref={ref} className={wide ? 'wide' : undefined} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }} onMouseDown={(e) => { if (e.target === ref.current) onClose() }}>
     <div className="dialog-body"><header><h2>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button></header>{children}</div>
   </dialog>
 }

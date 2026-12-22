@@ -229,10 +229,15 @@ class GoogleWalletClient:
         return self._call("get_loyaltyObject", "GET", f"{API}/loyaltyObject/{self.object_id(serial_number)}")
 
     def add_message(self, serial_number: str, header: str, body: str, notify: bool = True) -> GoogleResult:
-        msg = {"header": header[:100], "body": body[:500], "id": f"m{int(time.time() * 1000)}",
+        msg = {"header": header[:100], "body": body[:1500], "id": f"m{int(time.time() * 1000)}",
                "messageType": "TEXT_AND_NOTIFY" if notify else "TEXT"}
         return self._call("add_message" + ("_notify" if notify else ""), "POST",
                           f"{API}/loyaltyObject/{self.object_id(serial_number)}/addMessage", {"message": msg})
+
+    def keep_messages(self, serial_number: str, messages: list[dict]) -> GoogleResult:
+        """Drop the oldest. The ones kept go back as plain text, so none of them can notify again."""
+        kept = [{k: v for k, v in m.items() if k != "kind"} | {"messageType": "TEXT"} for m in messages]
+        return self._call("trim_messages", "PATCH", f"{API}/loyaltyObject/{self.object_id(serial_number)}", {"messages": kept})
 
     def save_url(self, serial_number: str, origins: list[str] | None = None) -> str:
         """Save link for an object that already exists (call upsert_object first)."""

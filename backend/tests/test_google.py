@@ -25,6 +25,7 @@ def test_save_link_creates_class_and_object(client, member, google_env):
 def test_push_after_order_updates_balance_and_notifies(client, member, google_env):
     fake, mid = google_env["fake"], member["id"]
     client.post(f"/api/members/{mid}/google/save-link")
+    fake.store[f"loyaltyObject/{ISSUER}.{member['serial_number']}"]["hasUsers"] = True
     client.post(f"/api/members/{mid}/orders", json={"external_order_id": "G-1", "total": 120})
     job = client.post("/api/push", json={"member_ids": [mid]}).json()
     st = client.get(f"/api/push/{job['job_id']}").json()

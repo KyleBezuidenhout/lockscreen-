@@ -57,7 +57,12 @@ export type JoinPage = { open: boolean; published: boolean; url: string | null }
 export type ImportReport = { added: number; new: number; already: number; repeated: number; invalid: number; problems: { line: number; reason: string }[]; ignored_columns: string[]; sample: { email: string; first_name: string; last_name: string }[] }
 export type WalletEvent = { id: number; platform: string; action: string; outcome: 'confirmed' | 'failed' | 'skipped' | 'info'; detail: string; created_at: string }
 export type CustomerDetail = Customer & { passes: { google?: { google_has_users: boolean | null; google_removed_at: string | null } }; events: WalletEvent[]; install: { join_url: string | null; qr_svg: string | null } }
-export type PushJob = { id: number; status: 'queued' | 'running' | 'done' | 'error'; events: WalletEvent[] }
+export type PushJob = { id: number; status: 'queued' | 'running' | 'done' | 'error'; events: WalletEvent[]; summary: { results?: { member_id: number; error?: string; google?: { updated: boolean; notified: boolean; why: string } }[] } | null }
+export type UpdateLink = { label: string; url: string }
+export type UpdateBody = { member_ids: number[]; change: { kind: 'none' | 'level' | 'set' | 'add'; level: string; value: number }; title: string; message: string; link: UpdateLink | null; notify: boolean }
+export type SavedMessage = { id: number; name: string; title: string; message: string; link: UpdateLink | null }
+export type UpdateSetup = { published: boolean; title: string; brand: string; points_label: string; level_label: string; percent: boolean; levels: { name: string; points: number }[]; saved: SavedMessage[] }
+export type UpdatePlan = { people: { id: number; name: string; state: string; left: number; before: { points: number; level: string }; after: { points: number; level: string } }[]; counts: Record<string, number>; checks: { level: 'error' | 'warn'; message: string }[]; sample: { name: string; title: string; message: string; link: string } }
 
 export const api = {
   me: () => call<Me>('GET', '/auth/me'),
@@ -93,9 +98,12 @@ export const api = {
   importCustomers: (file: File, confirm = false) => { const f = new FormData(); f.append('file', file); if (confirm) { f.append('confirm', 'true'); f.append('consent', 'true') } return call<ImportReport>('POST', '/members/import', f) },
   joinPage: () => call<JoinPage>('GET', '/join-page'),
   setJoinPage: (open: boolean) => call<JoinPage>('PUT', '/join-page', { open }),
-  addPoints: (id: number, total: number) => call<{ balance: number }>('POST', `/members/${id}/orders`, { total }),
   refreshGoogle: (id: number) => call('POST', `/members/${id}/google/refresh`),
-  push: (member_ids: number[], message: string) => call<{ job_id: number }>('POST', '/push', { member_ids, message: message || null }),
+  updateSetup: () => call<UpdateSetup>('GET', '/updates'),
+  previewUpdate: (b: UpdateBody) => call<UpdatePlan>('POST', '/updates/preview', b),
+  sendUpdate: (b: UpdateBody, key: string) => call<{ job_id: number }>('POST', '/updates', { ...b, key }),
+  saveMessage: (b: { name: string; title: string; message: string; link: UpdateLink | null }) => call<SavedMessage[]>('POST', '/updates/saved', b),
+  deleteMessage: (id: number) => call<SavedMessage[]>('DELETE', `/updates/saved/${id}`),
   pushJob: (id: number) => call<PushJob>('GET', `/push/${id}`),
 }
 

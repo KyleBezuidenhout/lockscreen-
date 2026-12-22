@@ -156,6 +156,10 @@ class FakeGoogle:
                 return resp
         path = url.split("/walletobjects/v1/")[1]
         if path.endswith("/addMessage"):
+            held = self.store.get(path.removesuffix("/addMessage"), {}).setdefault("messages", [])
+            if len(held) >= 10:
+                return FakeResp(400, {"error": {"message": "too many messages"}})
+            held.append(json["message"])
             return FakeResp(200, {"resource": {}})
         parts = path.split("/")
         if method == "GET":

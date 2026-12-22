@@ -245,7 +245,7 @@ def test_suppressed_member_gets_no_notification_on_either_platform(client, membe
 
     # Nothing interrupted the holder...
     assert apns.sent == []
-    assert not any(u.endswith("/addMessage") for _, u, _ in fake.calls)
+    assert [b["message"]["messageType"] for _, u, b in fake.calls if u.endswith("/addMessage")] == ["TEXT"]
     skipped = {e["action"] for e in evs if e["outcome"] == "skipped"}
     assert skipped == {"apns_push", "add_message"}
     # ...but the pass data is still correct and still fetchable.
@@ -254,11 +254,12 @@ def test_suppressed_member_gets_no_notification_on_either_platform(client, membe
     assert r.status_code == 200
 
     # Resuming restores both channels.
+    fake.store[f"loyaltyObject/{ISSUER}.{serial}"]["hasUsers"] = True
     client.post(f"/resume/{serial}/{suppress_token(serial)}")
     client.post(f"/api/members/{mid}/orders", json={"external_order_id": "S-2", "total": 10})
     client.post("/api/push", json={"member_ids": [mid]})
     assert apns.sent == ["tok"]
-    assert any(u.endswith("/addMessage") for _, u, _ in fake.calls)
+    assert fake.calls[-1][2]["message"]["messageType"] == "TEXT_AND_NOTIFY"
 
 
 def test_callback_and_stop_link_work_on_the_public_app(client, member, google_env, signer):

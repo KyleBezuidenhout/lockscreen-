@@ -11,6 +11,7 @@ from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
 from . import events, images
 from .design import Design, sample_points
+from .updates import MAX_MESSAGES, NOTIFY_LIMIT, notified_today
 from .google_wallet import GoogleResult, GoogleWalletClient, missing_from
 from .pass_view import PassView, build_pass_view, facts_for, live_design
 
@@ -184,10 +185,10 @@ def _record_google(db: Session, res: GoogleResult, member_id: int | None, job_id
 
 
 def google_sync(db: Session, member_id: int, *, job_id: int | None = None, message: str | None = None,
-                allow_notify: bool = True) -> dict:
+                allow_notify: bool = True, title: str | None = None) -> dict:
     """Upsert class (if template changed) and object from committed ledger state; notify on relevant change.
-    Returns {"updated": bool, "notified": bool, "has_users": bool|None}."""
-    out = {"updated": False, "notified": False, "has_users": None}
+    Returns {"updated", "notified", "has_users", "why"}, where why says what stopped a notification."""
+    out = {"updated": False, "notified": False, "has_users": None, "why": ""}
     s = get_settings()
     if not s.google_configured:
         events.record(db, platform="google", action="sync", outcome="skipped", member_id=member_id, job_id=job_id,
@@ -229,25 +230,36 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
     db.commit()
 
     balance_changed = previous is not None and previous != view.balance
-    if allow_notify and member.updates_suppressed:
+    # Never ask Google for a notification it would refuse, or spend one on a pass nobody has yet.
+    out["why"] = ("quiet" if not allow_notify else "off" if member.updates_suppressed else
+                  "not_saved" if p.google_has_users is False else
+                  "limit" if notified_today(db, [member_id])[member_id] >= NOTIFY_LIMIT else "")
+    if out["why"] == "off":
         events.record(db, platform="google", action="add_message", outcome="skipped", member_id=member_id,
-                      job_id=job_id,
-                      detail="Holder stopped notifications for this pass; object updated silently")
+                      job_id=job_id, detail="Holder stopped notifications for this pass; object updated silently")
         db.commit()
-        allow_notify = False
-    if allow_notify and (message or balance_changed):
-        body = message or f"Your balance is now {view.balance} {view.balance_label.lower()}."
-        nres = client.add_message(view.serial_number, view.program_name, body, notify=True)
-        if nres.ok:
-            out["notified"] = True
-            _record_google(db, nres, member_id, job_id, "TEXT_AND_NOTIFY accepted (Google decides final display)")
-        else:
-            _record_google(db, nres, member_id, job_id, "")
-            if nres.quota_exceeded:
-                # Pass content is already updated; keep the message on the pass without a notification.
-                fallback = client.add_message(view.serial_number, view.program_name, body, notify=False)
-                _record_google(db, fallback, member_id, job_id, "message added as TEXT (no notification)")
-        db.commit()
+    if not message and (out["why"] or not balance_changed):
+        return out
+    header = title or view.program_name
+    body = message or f"Your balance is now {view.balance} {view.balance_label.lower()}."
+    held = res.data.get("messages") or []
+    if len(held) >= MAX_MESSAGES:  # a full pass would refuse the new one
+        trim = client.keep_messages(view.serial_number, held[1 - MAX_MESSAGES:])
+        if not trim.ok:
+            _record_google(db, trim, member_id, job_id, "")
+    if not out["why"]:
+        nres = client.add_message(view.serial_number, header, body, notify=True)
+        out["notified"] = nres.ok
+        _record_google(db, nres, member_id, job_id, "TEXT_AND_NOTIFY accepted (Google decides final display)")
+        if not nres.ok:
+            out["why"] = "limit" if nres.quota_exceeded else "failed"
+    if out["why"] and out["why"] != "failed":
+        # The message still belongs on the pass, just without a notification.
+        quiet = client.add_message(view.serial_number, header, body, notify=False)
+        _record_google(db, quiet, member_id, job_id, "message added as TEXT (no notification)")
+        if not quiet.ok:
+            out["why"] = "failed"
+    db.commit()
     return out
 
 

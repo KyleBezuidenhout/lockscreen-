@@ -208,6 +208,18 @@ class SavedDesign(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class SavedMessage(Base):
+    """An update a client sends often."""
+    __tablename__ = "saved_messages"
+    __table_args__ = (UniqueConstraint("store_id", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(60), default="")
+    message: Mapped[str] = mapped_column(String(300), default="")
+    link: Mapped[dict | None] = mapped_column(JSON)
+
+
 class PastDesign(Base):
     """Every pass ever published, plus drafts that were set aside, so nothing is lost by moving on."""
     __tablename__ = "past_designs"
@@ -276,12 +288,16 @@ class GoogleCallbackNonce(Base):
 
 class PushJob(Base):
     __tablename__ = "push_jobs"
+    __table_args__ = (UniqueConstraint("store_id", "key", name="uq_push_job_key"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | running | done | error
     member_ids: Mapped[list] = mapped_column(JSON)
     message: Mapped[str | None] = mapped_column(String(300))
-    silent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # design refresh
+    title: Mapped[str | None] = mapped_column(String(60))  # null = the pass title
+    link: Mapped[dict | None] = mapped_column(JSON)
+    silent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # no notification
+    key: Mapped[str | None] = mapped_column(String(64))  # one per send, so a repeat request sends nothing
     summary: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

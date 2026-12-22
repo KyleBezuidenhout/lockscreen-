@@ -15,7 +15,7 @@ from sqlalchemy import text
 from . import models  # noqa: F401 - register tables
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import accounts, admin, apple_ws, customers, google_ws, public, studio
+from .routers import accounts, admin, apple_ws, customers, google_ws, public, studio, updates
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -54,7 +54,11 @@ MIGRATIONS = (
     "UPDATE wallet_passes w SET design_version = t.version FROM members m, pass_templates t "
     "WHERE w.design_version IS NULL AND w.platform = 'google' AND m.id = w.member_id AND t.store_id = m.store_id "
     "AND t.google_class_synced_version = t.version AND w.confirmed_at >= t.published_at",
+    "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS title VARCHAR(60)",
+    "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS link JSON",
+    "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS key VARCHAR(64)",
     "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_push_job_key ON push_jobs (store_id, key)",
     "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS silent BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE delivery_events ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",
     "UPDATE delivery_events e SET store_id = m.store_id FROM members m "
@@ -86,6 +90,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(accounts.router)
     app.include_router(studio.router)
     app.include_router(customers.router)  # before admin: /members/links.csv vs /members/{id}
+    app.include_router(updates.router)
     app.include_router(admin.router)
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)
