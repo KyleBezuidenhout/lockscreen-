@@ -29,7 +29,7 @@ Working:
 - Device-aware install page and QR code, opt-out links, delivery history, points ledger.
 - Invite-only client accounts, separate data and Google class per client, admin page, business setup and design studio.
 - CSV import and a public join page per client (`/c/<code>`), off until the client turns it on.
-- 132 backend tests pass (platform calls are faked) and the front end builds.
+- 153 backend tests pass (platform calls are faked) and the front end builds.
 
 Not done or not proven:
 - No pass has been confirmed on a physical phone.
@@ -144,6 +144,17 @@ Waiting on the owner for the phone test? Continue with section 1.
 - [ ] Provision one test client and check install, update and removal on a real iPhone
 - [ ] Provision existing clients and switch Apple on
 
+## Pass design
+
+`backend/app/services/design.py` defines the blocks and the only places they can sit, which are the places Google Wallet has: 3 front rows of 3 text blocks, 1 banner, 1 button, 2 items above the code and 1 below, 2 images, 8 texts and 10 links inside. `app/src/design.ts` mirrors it for the studio.
+
+- `review()` lists what blocks publishing (errors) and Google's design advice (tips).
+- After publishing, `google_holds()` reads the class back from Google and compares it.
+- Test on my phone uses its own Google class, `<client class>-test`, so customers never see a test. Google classes cannot be deleted, so there is one per client, reused.
+- Images are rendered to size at signed `/img/...` addresses that change whenever the image does.
+- `backend/tests/test_design.py` checks passes against Google's own API description, saved in `tests/google_wallet_schema.json`.
+- The details page keeps Google's own order. Overriding it could hide update messages.
+
 ## Hosting (Railway)
 
 Project `superwave-wallet`: one `wallet` service built from `Dockerfile`, one Postgres, one volume at `/data` for uploaded images. One replica only, because the push queue and rate limits live in memory.
@@ -172,3 +183,4 @@ Project `superwave-wallet`: one `wallet` service built from `Dockerfile`, one Po
 | 2026-12-22 | Invite-only accounts, client separation, admin page, setup and Google design studio | Phone test, then CSV import, join pages and deal status |
 | 2026-12-22 | CSV import, join pages, pass link export, customer search | Phone test, hosting, then deal status |
 | 2026-12-22 | Hosted trial copy on Railway with backups; live traffic still on the owner's Mac | Phone test, then switch the domains |
+| 2026-12-23 | Block-based studio: drag and drop, sized images, links, button, saved templates, test on a phone before publishing | Try a real pass on an Android phone, then switch the domains |

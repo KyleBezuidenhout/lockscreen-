@@ -18,13 +18,13 @@ from ..auth import client_ip, throttle
 from ..config import get_settings
 from ..db import get_db
 from ..models import Member, PassTemplate, Store, utcnow
-from ..security import check_suppress_token
-from ..services import assets, consent, events
+from ..security import check_suppress_token, check_test_pass_token
+from ..services import assets, consent, events, images
 from ..services.apple_pass import AppleNotConfigured, build_pkpass
 from ..services.customers import clean, clean_email
 from ..services.device import detect
 from ..services.pass_view import build_pass_view
-from ..services.wallet import ensure_pass, google_save_link
+from ..services.wallet import ensure_pass, google_client, google_save_link, test_serial
 from ..tenancy import get_template
 
 router = APIRouter(tags=["public"])
@@ -56,18 +56,11 @@ def issue_pkpass(db: Session, member: Member, via: str) -> bytes:
     return data
 
 
-def _ink(background: str) -> str:
-    """Black or white, whichever reads better (WCAG luminance). Clients choose only the background."""
-    r, g, b = ((c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-               for c in (int(background[i:i + 2], 16) / 255 for i in (1, 3, 5)))
-    return "#171a22" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 else "#ffffff"
-
-
 def _page(title: str, body: str, t, extra_css: str = "", extra_js: str = "") -> str:
     script = f"<script>{extra_js}</script>" if extra_js else ""
     return f"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title><style>
-body{{font-family:-apple-system,system-ui,sans-serif;background:{t.background_color};color:{_ink(t.background_color)};
+body{{font-family:-apple-system,system-ui,sans-serif;background:{t.background_color};color:{images.ink(t.background_color)};
 margin:0;padding:32px 20px;text-align:center}}h1{{font-size:22px}}p{{opacity:.8;line-height:1.5}}
 .btn{{display:block;box-sizing:border-box;margin:14px auto;max-width:320px;padding:14px;border-radius:12px;background:#000;color:#fff;
 text-decoration:none;font-weight:600;border:0;font-size:15px;width:100%;cursor:pointer}}
@@ -90,7 +83,7 @@ def healthz():
 @router.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     """Google requires robots.txt to allow Googlebot on the callback path."""
-    return "User-agent: *\nDisallow: /join/\nDisallow: /c/\nDisallow: /stop/\n\nUser-agent: Googlebot\nDisallow:\n"
+    return "User-agent: *\nDisallow: /join/\nDisallow: /c/\nDisallow: /stop/\nDisallow: /t/\n\nUser-agent: Googlebot\nDisallow:\n"
 
 
 @router.get("/stop/{serial}/{token}", response_class=HTMLResponse)
@@ -402,7 +395,7 @@ def signup(code: str, request: Request, first_name: str = Form(""), last_name: s
 
 def _logo(t) -> Response:
     png = assets.render("icon", logo_asset=t.logo_asset, icon_asset=t.icon_asset, brand=t.brand_name,
-                        bg=t.background_color, fg=_ink(t.background_color), size=(660, 660))
+                        bg=t.background_color, fg=images.ink(t.background_color), size=(660, 660))
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -426,7 +419,28 @@ def client_logo(suffix: str, db: Session = Depends(get_db)):
 
 @router.get("/brand/{suffix}/banner.png")
 def client_banner(suffix: str, db: Session = Depends(get_db)):
-    png = assets.banner(_template_by_class(db, suffix).hero_asset)
-    if png is None:
+    """The address on classes published before blocks. Newer designs use /img."""
+    src = assets.load_asset(_template_by_class(db, suffix).hero_asset)
+    if src is None:
         raise HTTPException(404, "No banner")
-    return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
+    return Response(content=assets.png_bytes(assets.crop(src, (1032, 812), "cover", 50, 50, 100)),
+                    media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
+
+
+@router.get("/img/{sig}/{spec}.png")
+def pass_image(sig: str, spec: str):
+    png = images.render(sig, spec)
+    if png is None:
+        raise HTTPException(404, "Unknown image")
+    return Response(content=png, media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/t/{token}")
+def open_test_pass(token: str, db: Session = Depends(get_db)):
+    """A designer's own test pass. The studio has already created it at Google."""
+    ids = check_test_pass_token(token)
+    store = db.get(Store, ids[0]) if ids else None
+    if store is None or store.status != "active" or not get_settings().google_configured:
+        raise HTTPException(404, "Unknown link")
+    return RedirectResponse(google_client().save_url(test_serial(get_template(db, store.id), ids[1])))

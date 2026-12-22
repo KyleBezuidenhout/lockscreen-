@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..models import Member, PassTemplate, Store
 from ..tenancy import get_template
 from .consent import stop_url
+from .design import Design, Layout, to_next
 
 
 @dataclass
@@ -41,7 +42,22 @@ class PassView:
     custom_fields: list[dict] = field(default_factory=list)
     google_class_suffix: str | None = None
     website: str = ""
+    layout: Layout = field(default_factory=Layout)
+    facts: dict = field(default_factory=dict)  # what {name}, {points} and friends stand for
     extra: dict = field(default_factory=dict)
+
+
+def live_design(t: PassTemplate) -> Design:
+    keys = {*Design.model_fields, "show_balance", "show_tier", "show_member_name", "show_member_since",
+            "custom_fields", "hero_asset"}
+    return Design.model_validate({k: getattr(t, k) for k in keys})
+
+
+def facts_for(serial: str, name: str | None, points: int, lifetime: int, thresholds: dict, year: int) -> dict:
+    name = name or "Member"
+    return {"name": name, "first_name": name.split()[0], "points": f"{points:,}",
+            "level": tier_for(lifetime, thresholds), "to_next": to_next(lifetime, thresholds),
+            "since": str(year), "member_id": serial[:8]}
 
 
 def tier_for(lifetime_points: int, thresholds: dict) -> str:
@@ -85,4 +101,7 @@ def build_pass_view(db: Session, member_id: int, template: PassTemplate | None =
         custom_fields=list(t.custom_fields or []),
         google_class_suffix=t.google_class_suffix,
         website=db.get(Store, member.store_id).website,
+        layout=live_design(t).layout,
+        facts=facts_for(member.serial_number, member.display_name, member.points_balance, member.lifetime_points,
+                        t.tier_thresholds or {}, member.created_at.year),
     )

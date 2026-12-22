@@ -32,13 +32,24 @@ export type ClientRow = { id: number; name: string; email: string | null; status
 export type InviteRow = { id: number; email: string; business_name: string; expires_at: string; expired: boolean }
 export type Link = { email: string; link: string; expires_at: string }
 export type Business = { brand_name: string; website: string; support_email: string; about: string; consent: boolean; onboarded: boolean }
+export type TextKind = 'text' | 'points' | 'level' | 'to_next' | 'name' | 'since' | 'member_id'
+export type TextBlock = { id: string; type: TextKind; label: string; value: string }
+export type ImageBlock = { id: string; type: 'image'; asset: string | null; ratio: number; fit: 'cover' | 'contain'; x: number; y: number; zoom: number; alt: string }
+export type LinkBlock = { id: string; type: 'link'; kind: 'web' | 'phone' | 'email' | 'map'; label: string; value: string }
+export type Block = TextBlock | ImageBlock | LinkBlock
+export type Layout = {
+  rows: TextBlock[][]; banner: ImageBlock | null; button: LinkBlock | null
+  code: { type: 'QR_CODE' | 'AZTEC' | 'PDF_417' | 'NONE'; content: string; caption: string }
+  above: (TextBlock | ImageBlock)[]; below: (TextBlock | ImageBlock)[]; images: ImageBlock[]; text: TextBlock[]; links: LinkBlock[]
+  logo_style: 'round' | 'wide'; wide_logo: string | null; logo_scale: number; logo_color: string | null; show_website: boolean
+}
 export type Design = {
   brand_name: string; program_name: string; description: string; background_color: string; foreground_color: string; label_color: string
-  balance_label: string; tier_label: string; show_balance: boolean; show_tier: boolean; show_member_name: boolean; show_member_since: boolean
-  tier_thresholds: Record<string, number>; custom_fields: { label: string; value: string }[]
-  logo_asset: string | null; icon_asset: string | null; hero_asset: string | null
+  balance_label: string; tier_label: string; tier_thresholds: Record<string, number>; logo_asset: string | null; icon_asset: string | null; layout: Layout
 }
-export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; apple: { available: boolean } }
+export type Check = { level: 'error' | 'warn'; message: string; block: string }
+export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; checks: Check[]; website: string; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; google_check?: { confirmed: boolean; detail: string } | null; apple: { available: boolean } }
+export type Template = { id: number; name: string; shared: boolean; mine: boolean; design: Design }
 export type Customer = { id: number; email: string; name: string; points_balance: number; tier: string; updates_suppressed: boolean; created_at: string; source: 'manual' | 'import' | 'join'; saved?: boolean }
 export type JoinPage = { open: boolean; published: boolean; url: string | null }
 export type ImportReport = { added: number; new: number; already: number; repeated: number; invalid: number; problems: { line: number; reason: string }[]; ignored_columns: string[]; sample: { email: string; first_name: string; last_name: string }[] }
@@ -65,8 +76,12 @@ export const api = {
   saveDraft: (d: Design) => call<Studio>('PUT', '/studio/draft', d),
   discardDraft: () => call<Studio>('DELETE', '/studio/draft'),
   publish: () => call<Studio>('POST', '/studio/publish'),
-  upload: (kind: 'logo' | 'hero', file: File) => { const f = new FormData(); f.append('file', file); return call<{ name: string }>('POST', `/studio/assets/${kind}`, f) },
+  upload: (kind: 'logo' | 'wide' | 'image', file: File) => { const f = new FormData(); f.append('file', file); return call<{ name: string }>('POST', `/studio/assets/${kind}`, f) },
   testPass: () => call<{ url: string; qr: string }>('POST', '/studio/test-pass'),
+  templates: () => call<Template[]>('GET', '/studio/templates'),
+  saveTemplate: (b: { name: string; design: Design; shared: boolean; replace: boolean }) => call<Template[]>('POST', '/studio/templates', b),
+  deleteTemplate: (id: number) => call<Template[]>('DELETE', `/studio/templates/${id}`),
+  useTemplate: (id: number) => call<Studio>('POST', `/studio/templates/${id}/use`),
   customers: () => call<Customer[]>('GET', '/members'),
   customer: (id: number) => call<CustomerDetail>('GET', `/members/${id}`),
   addCustomer: (b: { email: string; first_name: string; last_name: string }) => call<Customer>('POST', '/members', b),

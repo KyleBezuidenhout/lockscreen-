@@ -167,7 +167,7 @@ def test_each_client_gets_its_own_google_class(make_client, google_env):
         assert c.post("/api/studio/publish").json()["google"]["live"] is True
         cid = f"{ISSUER}.{suffix(email)}"
         cls = fake.store[f"loyaltyClass/{cid}"]
-        assert cls["issuerName"] == brand and suffix(email) in cls["programLogo"]["sourceUri"]["uri"]
+        assert cls["issuerName"] == brand
         m = c.post("/api/members", json={"email": "cust@x.co"}).json()
         assert c.post(f"/api/members/{m['id']}/google/save-link").status_code == 200
         assert fake.store[f"loyaltyObject/{ISSUER}.{m['serial_number']}"]["classId"] == cid
@@ -216,9 +216,9 @@ def test_draft_stays_private_until_published(make_client, google_env):
     m = c.post("/api/members", json={"email": "cust@x.co", "first_name": "Sam"}).json()
     c.post(f"/api/members/{m['id']}/google/save-link")
     hero = c.post("/api/studio/assets/hero", files={"file": ("h.png", png((2000, 900)))}).json()["name"]
-    d = c.get("/api/studio").json()["design"] | {
-        "background_color": "#112233", "hero_asset": hero, "show_tier": False,
-        "custom_fields": [{"label": "Advisor", "value": "Dana"}]}
+    d = c.get("/api/studio").json()["design"] | {"background_color": "#112233"}
+    d["layout"] |= {"banner": {"id": "banner", "asset": hero, "ratio": 0.5},
+                    "rows": [[{"id": "adv", "type": "text", "label": "Advisor", "value": "Dana"}]]}
     assert c.put("/api/studio/draft", json=d).json()["has_draft"] is True
     c.post("/api/push", json={"member_ids": [m["id"]], "message": "hello"})
     assert fake.store[key]["hexBackgroundColor"] != "#112233"
@@ -227,17 +227,19 @@ def test_draft_stays_private_until_published(make_client, google_env):
     s = c.post("/api/studio/publish").json()
     assert s["has_draft"] is False and s["google"]["live"] is True
     cls = fake.store[key]
-    assert cls["hexBackgroundColor"] == "#112233" and "/banner.png" in cls["heroImage"]["sourceUri"]["uri"]
+    assert cls["hexBackgroundColor"] == "#112233" and s["google_check"] == {"confirmed": True, "detail": ""}
     rows = cls["classTemplateInfo"]["cardTemplateOverride"]["cardRowTemplateInfos"]
-    assert "custom_0" in str(rows) and "tier" not in str(rows)
+    assert "adv" in str(rows) and "tier" not in str(rows)
     obj = fake.store[f"loyaltyObject/{ISSUER}.{m['serial_number']}"]
-    assert {"id": "custom_0", "header": "Advisor", "body": "Dana"} in obj["textModulesData"]  # refreshed
+    assert {"id": "adv", "header": "Advisor", "body": "Dana"} in obj["textModulesData"]  # refreshed
     assert len([1 for _, u, _ in fake.calls if u.endswith("/addMessage")]) == notified  # silently
     with TestClient(public_app) as pub:
-        img = Image.open(io.BytesIO(pub.get(f"/brand/{suffix('jo@acme.example.com')}/banner.png").content))
-    assert img.size == (1032, 812)
+        img = Image.open(io.BytesIO(pub.get(cls["heroImage"]["sourceUri"]["uri"].split(".test")[1]).content))
+        assert pub.get(f"/brand/{suffix('jo@acme.example.com')}/banner.png").status_code == 200
+    assert img.size == (1032, 516)
 
-    c.put("/api/studio/draft", json=d | {"hero_asset": None})
+    d["layout"]["banner"] = None
+    c.put("/api/studio/draft", json=d)
     c.post("/api/studio/publish")
     assert fake.store[key]["heroImage"] is None
 
@@ -252,14 +254,6 @@ def test_google_refusal_is_shown_and_can_be_retried(make_client, google_env):
     assert g["live"] is True and g["error"] is None
 
 
-def test_test_pass_needs_a_published_design(make_client, google_env):
-    c = make_client("jo@acme.example.com", "Acme")
-    assert c.post("/api/studio/test-pass").status_code == 409
-    c.post("/api/studio/publish")
-    one, two = (c.post("/api/studio/test-pass").json()["url"] for _ in range(2))
-    assert one == two and one.startswith("https://tunnel.example.test/join/")
-
-
 def test_apple_is_off_until_credentials_exist(make_client, google_env, monkeypatch):
     c = make_client("jo@acme.example.com", "Acme")
     assert c.get("/api/studio").json()["apple"]["available"] is False
@@ -270,11 +264,3 @@ def test_uploads_must_be_images(make_client):
     assert c.post("/api/studio/assets/logo", files={"file": ("x.png", b"<svg/>")}).status_code == 400
     assert c.post("/api/studio/assets/other", files={"file": ("x.png", png())}).status_code == 404
     assert c.get("/api/studio/assets/..%2F..%2F.env").status_code == 404
-
-
-@pytest.mark.parametrize("n,shape", [(1, ["oneItem"]), (2, ["twoItems"]), (3, ["threeItems"]),
-                                     (4, ["twoItems", "twoItems"]), (5, ["threeItems", "twoItems"]),
-                                     (6, ["threeItems", "threeItems"])])
-def test_card_rows_never_exceed_two(n, shape):
-    from app.services.google_wallet import card_rows
-    assert [next(iter(r)) for r in card_rows([str(i) for i in range(n)])] == shape

@@ -3,14 +3,13 @@
 Edits are saved to a draft. Publishing copies the draft into the live design, creates or updates the
 client's own Google class, and quietly refreshes passes that are already saved.
 """
-import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import segno
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, EmailStr, Field, ValidationError, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,13 +17,15 @@ from sqlalchemy.orm import Session
 from ..auth import Me, ready_workspace, signed_in, workspace
 from ..config import get_settings
 from ..db import get_db
-from ..models import Member, PassTemplate, Store, WalletPass
+from ..models import Member, PassTemplate, SavedDesign, Store, WalletPass
+from ..security import test_pass_token
 from ..services import assets, push
-from ..services.wallet import sync_class
+from ..services.design import Design, review
+from ..services.pass_view import live_design
+from ..services.wallet import google_holds, send_test_pass, sync_class
 from ..tenancy import get_template
 
 router = APIRouter(prefix="/api", tags=["studio"])
-HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -74,64 +75,14 @@ def save_business(body: BusinessIn, store: Store = Depends(workspace), db: Sessi
 
 
 # ---------------------------------------------------------------- design
-class PassLocation(BaseModel):
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
-    relevantText: str | None = Field(default=None, max_length=100)
-
-
-class CustomField(BaseModel):
-    label: str = Field(min_length=1, max_length=30)
-    value: str = Field(min_length=1, max_length=60)
-
-
-class Design(BaseModel):
-    brand_name: str = Field(min_length=1, max_length=100)
-    program_name: str = Field(min_length=1, max_length=100)
-    description: str = Field(min_length=1, max_length=200)
-    background_color: str
-    foreground_color: str = "#ffffff"  # Apple only: Google picks its own text color
-    label_color: str = "#ffffff"       # Apple only
-    balance_label: str = Field(min_length=1, max_length=40)
-    tier_label: str = Field(min_length=1, max_length=40)
-    show_balance: bool = True
-    show_tier: bool = True
-    show_member_name: bool = True
-    show_member_since: bool = True
-    tier_thresholds: dict[str, int] = Field(max_length=8)
-    custom_fields: list[CustomField] = Field(default_factory=list, max_length=3)
-    logo_asset: str | None = None
-    icon_asset: str | None = None
-    hero_asset: str | None = None
-    pass_locations: list[PassLocation] = Field(default_factory=list, max_length=10)
-    pass_max_distance: int | None = Field(default=None, ge=1, le=100_000)
-
-    @field_validator("background_color", "foreground_color", "label_color")
-    @classmethod
-    def _hex(cls, v: str) -> str:
-        if not HEX.match(v):
-            raise ValueError("must be a #rrggbb color")
-        return v.lower()
-
-    @field_validator("tier_thresholds")
-    @classmethod
-    def _tiers(cls, v: dict[str, int]) -> dict[str, int]:
-        if not v or min(v.values()) != 0 or any(not k.strip() or len(k) > 40 for k in v):
-            raise ValueError("levels need a name each, and one level starting at 0")
-        return v
-
-
-def live_design(t: PassTemplate) -> dict:
-    return {k: getattr(t, k) for k in Design.model_fields}
-
-
 def studio_dict(db: Session, store: Store) -> dict:
     t = get_template(db, store.id)
     s = get_settings()
     installed = db.scalar(select(WalletPass.id).join(Member).where(
         Member.store_id == store.id, WalletPass.platform == "google", WalletPass.google_has_users).limit(1))
-    return {"design": t.draft or live_design(t), "has_draft": t.draft is not None, "version": t.version,
-            "published_at": _iso(t.published_at),
+    design = Design.model_validate(t.draft) if t.draft else live_design(t)
+    return {"design": design.model_dump(mode="json"), "has_draft": t.draft is not None, "version": t.version,
+            "published_at": _iso(t.published_at), "checks": review(design), "website": store.website,
             "google": {"available": s.google_configured,
                        "live": t.published_at is not None and t.google_class_synced_version == t.version,
                        "error": t.google_error, "installed": installed is not None},
@@ -140,10 +91,19 @@ def studio_dict(db: Session, store: Store) -> dict:
 
 
 def _check_assets(store: Store, t: PassTemplate, d: Design) -> None:
-    for k in ("logo_asset", "icon_asset", "hero_asset"):
-        name = getattr(d, k)
-        if name != getattr(t, k) and not assets.owned_by(store.id, name):
-            raise HTTPException(422, "Upload that image again")
+    known = live_design(t).asset_names()
+    if any(n not in known and not assets.owned_by(store.id, n) for n in d.asset_names()):
+        raise HTTPException(422, "Upload that image again")
+
+
+def _keep_draft(t: PassTemplate, d: Design) -> None:
+    t.draft = None if t.published_at and d == live_design(t) else d.model_dump(mode="json")
+
+
+def _ready(d: Design) -> None:
+    problem = next((c for c in review(d) if c["level"] == "error"), None)
+    if problem:
+        raise HTTPException(422, problem["message"])
 
 
 @router.get("/studio")
@@ -153,10 +113,10 @@ def get_studio(store: Store = Depends(workspace), db: Session = Depends(get_db))
 
 @router.put("/studio/draft")
 def save_draft(body: Design, store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """Half-finished blocks are fine here. Publishing and testing are where they must be complete."""
     t = get_template(db, store.id)
     _check_assets(store, t, body)
-    design = body.model_dump(mode="json")
-    t.draft = None if t.published_at and design == live_design(t) else design
+    _keep_draft(t, body)
     db.commit()
     return studio_dict(db, store)
 
@@ -173,30 +133,36 @@ def publish(store: Store = Depends(ready_workspace), db: Session = Depends(get_d
     t = db.scalar(select(PassTemplate).where(PassTemplate.store_id == store.id).with_for_update())
     if store.status != "active":
         raise HTTPException(403, "This client is paused")
+    d = Design.model_validate(t.draft) if t.draft else live_design(t)
+    _ready(d)
     if t.draft is not None or t.published_at is None:
-        try:
-            d = Design.model_validate(t.draft or live_design(t))
-        except ValidationError as exc:
-            raise HTTPException(422, f"Check the design: {exc.errors()[0]['msg']}")
         _check_assets(store, t, d)
         for k, v in d.model_dump(mode="json").items():
             setattr(t, k, v)
+        # The Apple renderer still reads these.
+        front = {b.type for r in d.layout.rows for b in r}
+        t.show_balance, t.show_tier = "points" in front, "level" in front
+        t.show_member_name, t.show_member_since = "name" in front, "since" in front
+        t.hero_asset = d.layout.banner.asset if d.layout.banner else None
+        t.custom_fields = [{"label": b.label, "value": b.value} for r in d.layout.rows for b in r if b.type == "text"]
         t.draft = None
         t.version += 1
         t.updated_at = t.published_at = datetime.now(timezone.utc)
     db.commit()
+    check = None
     if get_settings().google_configured and not sync_class(db, t):
+        check = google_holds(db, t)
         ids = list(db.scalars(select(Member.id).join(WalletPass).where(
             Member.store_id == store.id, WalletPass.platform == "google")))
         if ids:
             push.enqueue(db, store.id, ids, None, silent=True)
-    return studio_dict(db, store)
+    return studio_dict(db, store) | {"google_check": check}
 
 
 @router.post("/studio/assets/{kind}")
 def upload_asset(kind: str, file: UploadFile = File(...), store: Store = Depends(workspace)):
     """Stores the image only. It reaches a pass once a design that uses it is published."""
-    if kind not in ("logo", "hero"):
+    if kind not in assets.KINDS:
         raise HTTPException(404, "unknown image type")
     data = file.file.read(assets.MAX_UPLOAD_BYTES + 1)
     try:
@@ -207,8 +173,8 @@ def upload_asset(kind: str, file: UploadFile = File(...), store: Store = Depends
 
 @router.get("/studio/assets/{name}")
 def read_asset(name: str, store: Store = Depends(workspace), db: Session = Depends(get_db)):
-    t = get_template(db, store.id)
-    if not assets.owned_by(store.id, name) and name not in (t.logo_asset, t.icon_asset, t.hero_asset):
+    if not (assets.owned_by(store.id, name) or name in live_design(get_template(db, store.id)).asset_names()
+            or any(name in Design.model_validate(s.design).asset_names() for s in _templates(db, store) if s.shared)):
         raise HTTPException(404, "not found")
     img = assets.load_asset(name)
     if img is None:
@@ -219,21 +185,110 @@ def read_asset(name: str, store: Store = Depends(workspace), db: Session = Depen
 
 @router.post("/studio/test-pass")
 def test_pass(me: Me = Depends(signed_in), store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
-    """A real pass for the person signed in, so they can see their design on their own phone."""
+    """The design as it is now, published or not, on the phone of the person signed in."""
     base = get_settings().public_https_base
-    if get_template(db, store.id).published_at is None:
-        raise HTTPException(409, "Publish your design first")
-    if base is None:
-        raise HTTPException(503, "Phones cannot reach the platform yet: PUBLIC_BASE_URL is not set")
-    q = select(Member).where(Member.store_id == store.id, Member.email == me.user.email)
-    m = db.scalar(q)
-    if m is None:
-        m = Member(store_id=store.id, email=me.user.email, first_name=me.user.name or "Test")
-        db.add(m)
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            m = db.scalar(q)
-    url = f"{base}/join/{m.serial_number}"
+    if base is None or not get_settings().google_configured:
+        raise HTTPException(503, "Phones cannot reach the platform yet: Google Wallet or PUBLIC_BASE_URL is not set")
+    if store.status != "active":
+        raise HTTPException(403, "This client is paused")
+    t = get_template(db, store.id)
+    d = Design.model_validate(t.draft) if t.draft else live_design(t)
+    _ready(d)
+    error = send_test_pass(db, t, d, me.user.id, me.user.name or "Test")
+    db.commit()
+    if error:
+        raise HTTPException(502, f"Google did not accept this design: {error}")
+    url = f"{base}/t/{test_pass_token(store.id, me.user.id)}"
     return {"url": url, "qr": segno.make(url, error="m").svg_inline(scale=6, border=2)}
+
+
+# ---------------------------------------------------------------- saved templates
+MAX_TEMPLATES = 50
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    design: Design
+    shared: bool = False
+    replace: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("give it a name")
+        return v.strip()
+
+
+def _templates(db: Session, store: Store) -> list[SavedDesign]:
+    return list(db.scalars(select(SavedDesign).where((SavedDesign.store_id == store.id) | SavedDesign.shared)
+                           .order_by(SavedDesign.shared, SavedDesign.name)))
+
+
+def _template(db: Session, store: Store, template_id: int) -> SavedDesign:
+    s = db.get(SavedDesign, template_id)
+    if s is None or not (s.store_id == store.id or s.shared):
+        raise HTTPException(404, "Unknown template")
+    return s
+
+
+@router.get("/studio/templates")
+def list_templates(store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    return [{"id": s.id, "name": s.name, "shared": s.shared, "mine": s.store_id == store.id,
+             "design": Design.model_validate(s.design).model_dump(mode="json")} for s in _templates(db, store)]
+
+
+@router.post("/studio/templates")
+def save_template(body: TemplateIn, me: Me = Depends(signed_in), store: Store = Depends(workspace),
+                  db: Session = Depends(get_db)):
+    if body.shared and not me.user.is_admin:
+        raise HTTPException(403, "Only Superwave can share templates with every client")
+    _check_assets(store, get_template(db, store.id), body.design)
+    mine = select(SavedDesign).where(SavedDesign.store_id == store.id)
+    s = db.scalar(mine.where(SavedDesign.name == body.name))
+    if s is not None and not body.replace:
+        raise HTTPException(409, "You already have a template with that name")
+    if s is not None and s.shared and not me.user.is_admin:
+        raise HTTPException(403, "Superwave shares that template with every client. Pick another name.")
+    if s is None:
+        if len(db.scalars(mine).all()) >= MAX_TEMPLATES:
+            raise HTTPException(409, f"You can keep {MAX_TEMPLATES} templates. Delete one first.")
+        s = SavedDesign(store_id=store.id, name=body.name)
+        db.add(s)
+    s.design, s.shared = body.design.model_dump(mode="json"), body.shared
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "You already have a template with that name")
+    return list_templates(store, db)
+
+
+@router.delete("/studio/templates/{template_id}")
+def delete_template(template_id: int, me: Me = Depends(signed_in), store: Store = Depends(workspace),
+                    db: Session = Depends(get_db)):
+    s = _template(db, store, template_id)
+    if s.store_id != store.id or (s.shared and not me.user.is_admin):
+        raise HTTPException(403, "Only Superwave can delete this template")
+    db.delete(s)
+    db.commit()
+    return list_templates(store, db)
+
+
+@router.post("/studio/templates/{template_id}/use")
+def use_template(template_id: int, store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """Becomes the draft. Another client's shared template lends its look and layout, never its brand."""
+    s, t = _template(db, store, template_id), get_template(db, store.id)
+    d = Design.model_validate(s.design)
+    if s.store_id != store.id:
+        now = Design.model_validate(t.draft) if t.draft else live_design(t)
+        keep = ("brand_name", "program_name", "description", "logo_asset", "icon_asset", "pass_locations",
+                "pass_max_distance")
+        d = d.model_copy(update={k: getattr(now, k) for k in keep})
+        for f in ("logo_style", "wide_logo", "logo_scale", "logo_color"):
+            setattr(d.layout, f, getattr(now.layout, f))
+        for i in d.layout.image_blocks():
+            i.asset = assets.clone(store.id, i.asset)
+    _keep_draft(t, d)
+    db.commit()
+    return studio_dict(db, store)

@@ -67,3 +67,23 @@ def encrypt(value: str) -> str:
 
 def decrypt(value: str) -> str:
     return _fernet().decrypt(value.encode()).decode()
+
+
+def image_sig(spec: str) -> str:
+    return _hmac("public-image", spec)[:24]
+
+
+def check_image_sig(spec: str, sig: str) -> bool:
+    return hmac.compare_digest(sig.encode(), image_sig(spec).encode())
+
+
+def test_pass_token(store_id: int, user_id: int) -> str:
+    return f"{store_id}-{user_id}-{_hmac('test-pass', f'{store_id}:{user_id}')[:32]}"
+
+
+def check_test_pass_token(token: str) -> tuple[int, int] | None:
+    parts = token.split("-")
+    if len(parts) != 3 or not (parts[0].isdecimal() and parts[1].isdecimal()):
+        return None
+    ids = int(parts[0]), int(parts[1])
+    return ids if hmac.compare_digest(token.encode(), test_pass_token(*ids).encode()) else None

@@ -12,6 +12,8 @@ from typing import Any
 import jwt
 
 from ..config import Settings, get_settings
+from . import images
+from .design import Block, ImageBlock, Layout, fill, link_uri, shown
 from .pass_view import PassView
 
 API = "https://walletobjects.googleapis.com/walletobjects/v1"
@@ -49,23 +51,54 @@ def _localized(value: str) -> dict:
     return {"defaultValue": {"language": "en-US", "value": value}}
 
 
-def front_fields(view: PassView) -> list[str]:
-    """What shows on the card face, in order. app/src/PassPreview.tsx mirrors this: change both."""
-    fields = ["object.loyaltyPoints.balance"] if view.show_balance else []
-    ids = [i for i, on in (("tier", view.show_tier), ("member_name", view.member_name),
-                           ("member_since", view.member_since)) if on]
-    ids += [f"custom_{i}" for i in range(len(view.custom_fields))]
-    return (fields + [f"object.textModulesData['{i}']" for i in ids])[:6]
+def _path(block: Block, text_only: bool = False) -> str:
+    if block.type == "points":
+        return "object.loyaltyPoints.balance"
+    return f"object.textModulesData['{block.id}']" + (".body" if text_only else "")
 
 
-def card_rows(fields: list[str]) -> list[dict]:
-    """Google recommends at most two rows, and a row holds one to three items."""
-    size = 3 if len(fields) > 4 or len(fields) == 3 else 2
+def _selector(path: str) -> dict:
+    return {"fields": [{"fieldPath": path}]}
+
+
+def card_rows(rows: list[list[str]]) -> list[dict]:
+    """A row holds one to three items, and Google shows at most three rows."""
     keys = {1: ("item",), 2: ("startItem", "endItem"), 3: ("startItem", "middleItem", "endItem")}
     kinds = {1: "oneItem", 2: "twoItems", 3: "threeItems"}
-    rows = [fields[i:i + size] for i in range(0, len(fields), size)]
-    return [{kinds[len(r)]: {k: {"firstValue": {"fields": [{"fieldPath": p}]}}
-                             for k, p in zip(keys[len(r)], r)}} for r in rows]
+    return [{kinds[len(r)]: {k: {"firstValue": _selector(p)} for k, p in zip(keys[len(r)], r)}} for r in rows]
+
+
+def _image(image: ImageBlock, width: int, fallback: str) -> dict:
+    return {"sourceUri": {"uri": images.block_url(image, width)}, "contentDescription": _localized(image.alt or fallback)}
+
+
+def template_info(layout: Layout) -> dict | None:
+    out: dict = {}
+    if layout.rows:
+        out["cardTemplateOverride"] = {
+            "cardRowTemplateInfos": card_rows([[_path(b) for b in row] for row in layout.rows])}
+    beside = [(slot, b) for slot, b in zip(("firstTopDetail", "secondTopDetail"), layout.above)]
+    beside += [("firstBottomDetail", b) for b in layout.below]
+    if beside and layout.code.type != "NONE":
+        out["cardBarcodeSectionDetails"] = {slot: {"fieldSelector": _selector(
+            f"class.imageModulesData['{b.id}'].mainImage" if b.type == "image" else _path(b, text_only=True))}
+            for slot, b in beside}
+    # The details page keeps Google's own order: replacing it could hide the messages we send.
+    return out or None
+
+
+def missing_from(sent, held, path: str = "") -> list[str]:
+    """What Google does not hold as we sent it. Google adds fields of its own, so extras are fine."""
+    if sent is None:
+        return [path] if held else []
+    if isinstance(sent, dict):
+        held = held if isinstance(held, dict) else {}
+        return [m for k, v in sent.items() for m in missing_from(v, held.get(k), f"{path}.{k}".strip("."))]
+    if isinstance(sent, list):
+        if not isinstance(held, list) or len(held) != len(sent):
+            return [path] if sent or held else []
+        return [m for i, (a, b) in enumerate(zip(sent, held)) for m in missing_from(a, b, f"{path}[{i}]")]
+    return [] if sent == held else [path]
 
 
 class GoogleWalletClient:
@@ -94,8 +127,11 @@ class GoogleWalletClient:
         return f"{self.s.google_issuer_id}.{serial_number}"
 
     # payloads (pure functions of the shared PassView)
-    def class_payload(self, view: PassView, logo_url: str, callback_url: str | None = None,
-                      hero_url: str | None = None) -> dict:
+    def class_payload(self, view: PassView, logo_url: str, callback_url: str | None = None) -> dict:
+        lay = view.layout
+        # The details page shows the first image here, so its own image goes before the ones by the code.
+        pictures = [(i, images.DETAILS_WIDTH) for i in lay.images[:1]]
+        pictures += [(b, images.STRIP_WIDTH) for b in lay.items() if b.type == "image" and lay.code.type != "NONE"]
         payload = {
             "id": self.class_id_for(view.google_class_suffix),
             "issuerName": view.brand_name,
@@ -104,13 +140,21 @@ class GoogleWalletClient:
             "hexBackgroundColor": view.background_color,
             "reviewStatus": "UNDER_REVIEW",
             "multipleDevicesAndHoldersAllowedStatus": "ONE_USER_ALL_DEVICES",
-            # Explicit nulls so removing the banner or website in the studio clears it at Google.
-            "heroImage": {"sourceUri": {"uri": hero_url}, "contentDescription": _localized(view.description)}
-            if hero_url else None,
-            "homepageUri": {"uri": view.website, "description": "Website"} if view.website else None,
+            # Explicit nulls so anything removed in the studio is cleared at Google too.
+            "wideProgramLogo": {"sourceUri": {"uri": images.wide_logo_url(lay.wide_logo)},
+                                "contentDescription": _localized(view.brand_name)}
+            if lay.logo_style == "wide" else None,
+            "heroImage": _image(lay.banner, images.BANNER_WIDTH, view.description) if lay.banner else None,
+            "imageModulesData": [{"id": i.id, "mainImage": _image(i, w, view.brand_name)} for i, w in pictures] or None,
+            "homepageUri": {"uri": view.website, "description": "Website"}
+            if view.website and lay.show_website else None,
+            "linksModuleData": {"uris": [{"id": k.id, "uri": link_uri(k), "description": k.label} for k in lay.links]}
+            if lay.links else None,
+            "appLinkData": {"displayText": _localized(lay.button.label), "webAppLinkInfo": {"appTarget": {
+                "targetUri": {"uri": link_uri(lay.button), "description": lay.button.label}}}}
+            if lay.button else None,
+            "classTemplateInfo": template_info(lay),
         }
-        rows = card_rows(front_fields(view))
-        payload["classTemplateInfo"] = {"cardTemplateOverride": {"cardRowTemplateInfos": rows}} if rows else None
         if callback_url:
             # Google calls this on every save and delete of an object in this class. Without it the
             # only removal signal is `hasUsers`, which we would see late and only when we next sync.
@@ -118,23 +162,26 @@ class GoogleWalletClient:
         return payload
 
     def object_payload(self, view: PassView) -> dict:
+        lay = view.layout
         modules = []
-        if view.show_tier:
-            modules.append({"id": "tier", "header": view.tier_label, "body": view.tier})
-        if view.member_name:
-            modules.append({"id": "member_name", "header": "Name", "body": view.member_name})
-        if view.member_since:
-            modules.append({"id": "member_since", "header": "Member since", "body": view.member_since})
-        modules += [{"id": f"custom_{i}", "header": f["label"], "body": f["value"]}
-                    for i, f in enumerate(view.custom_fields)]
+        for b in lay.text_blocks():
+            if b.type == "points" and b not in lay.text:
+                continue  # shown from loyaltyPoints, which also lets Google announce changes
+            label, value = shown(b, view, view.facts)
+            modules.append({"id": b.id, "header": label, "body": value})
+        code = lay.code
         payload = {
             "id": self.object_id(view.serial_number),
             "classId": self.class_id_for(view.google_class_suffix),
             "state": "ACTIVE",
             "accountId": view.serial_number[:16],
-            "accountName": view.member_name or "Member",
-            "loyaltyPoints": {"label": view.balance_label, "balance": {"int": view.balance}},
-            "barcode": {"type": "QR_CODE", "value": view.barcode_value, "alternateText": view.serial_number[:8]},
+            "accountName": view.facts.get("name", "Member"),
+            "loyaltyPoints": {"label": view.balance_label, "balance": {"int": view.balance}}
+            if lay.uses("points") else None,
+            "barcode": {"type": code.type, "value": fill(code.content, view.facts).strip() or view.barcode_value,
+                        "alternateText": fill(code.caption, view.facts)} if code.type != "NONE" else None,
+            "imageModulesData": [{"id": i.id, "mainImage": _image(i, images.DETAILS_WIDTH, view.brand_name)}
+                                 for i in lay.images[1:]] or None,
             "textModulesData": modules,
         }
         if view.stop_url:
@@ -165,13 +212,15 @@ class GoogleWalletClient:
             return res
         return got
 
-    def upsert_class(self, view: PassView, logo_url: str, callback_url: str | None = None,
-                     hero_url: str | None = None) -> GoogleResult:
+    def upsert_class(self, view: PassView, logo_url: str, callback_url: str | None = None) -> GoogleResult:
         return self._upsert("loyaltyClass", self.class_id_for(view.google_class_suffix),
-                            self.class_payload(view, logo_url, callback_url, hero_url))
+                            self.class_payload(view, logo_url, callback_url))
 
     def upsert_object(self, view: PassView) -> GoogleResult:
         return self._upsert("loyaltyObject", self.object_id(view.serial_number), self.object_payload(view))
+
+    def get_class(self, suffix: str | None) -> GoogleResult:
+        return self._call("get_loyaltyClass", "GET", f"{API}/loyaltyClass/{self.class_id_for(suffix)}")
 
     def get_object(self, serial_number: str) -> GoogleResult:
         return self._call("get_loyaltyObject", "GET", f"{API}/loyaltyObject/{self.object_id(serial_number)}")

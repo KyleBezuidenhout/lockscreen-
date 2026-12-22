@@ -9,9 +9,10 @@ from ..config import get_settings
 from ..models import AppleDevice, AppleRegistration, Member, PassTemplate, Store, WalletPass
 from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
-from . import events
-from .google_wallet import GoogleResult, GoogleWalletClient
-from .pass_view import PassView, build_pass_view
+from . import events, images
+from .design import Design
+from .google_wallet import GoogleResult, GoogleWalletClient, missing_from
+from .pass_view import PassView, build_pass_view, facts_for, live_design
 
 # Factories are module-level so tests can swap in fakes.
 _google_client: GoogleWalletClient | None = None
@@ -84,36 +85,27 @@ def google_callback_url() -> str | None:
     return f"{base}/google/v1/callback/{google_callback_token()}" if base else None
 
 
-def google_logo_url(t: PassTemplate) -> str:
-    """Google fetches this itself. Each client has its own address, keyed by its class."""
+def google_logo_url(t: PassTemplate, design: Design) -> str:
+    """Google fetches this itself, so it must be public."""
     s = get_settings()
-    own = t.google_class_suffix in (None, s.google_class_suffix)
-    if own and s.google_program_logo_url:
+    if t.google_class_suffix in (None, s.google_class_suffix) and s.google_program_logo_url:
         return s.google_program_logo_url
-    base = s.public_base_url.rstrip("/")
-    if not base.startswith("https://"):
+    if s.public_https_base is None:
         raise RuntimeError("Google needs a public HTTPS logo URL: set PUBLIC_BASE_URL (tunnel) or "
                            "GOOGLE_PROGRAM_LOGO_URL")
-    path = "google-logo.png" if own else f"{t.google_class_suffix}/logo.png"
-    return f"{base}/brand/{path}?v={t.version}"
+    return images.logo_url(design)
 
 
-def google_hero_url(t: PassTemplate) -> str | None:
-    base = get_settings().public_base_url.rstrip("/")
-    return f"{base}/brand/{t.google_class_suffix}/banner.png?v={t.version}" if t.hero_asset else None
-
-
-def class_view(db: Session, t: PassTemplate) -> PassView:
-    """The class half of a pass, for publishing before a client has any customers."""
-    return PassView(serial_number="", brand_name=t.brand_name, program_name=t.program_name,
-                    description=t.description, background_color=t.background_color,
-                    foreground_color=t.foreground_color, label_color=t.label_color, balance=0,
-                    balance_label=t.balance_label, tier="", tier_label=t.tier_label,
-                    member_name="-" if t.show_member_name else None,
-                    member_since="-" if t.show_member_since else None, barcode_value="", message=None,
-                    template_version=t.version, hero_asset=t.hero_asset, show_balance=t.show_balance,
-                    show_tier=t.show_tier, custom_fields=list(t.custom_fields or []),
-                    google_class_suffix=t.google_class_suffix, website=db.get(Store, t.store_id).website)
+def design_view(db: Session, t: PassTemplate, d: Design, *, serial: str = "", suffix: str | None = None,
+                facts: dict | None = None, points: int = 0) -> PassView:
+    """A pass from a design alone: the class half of a published one, or a designer's test pass."""
+    return PassView(serial_number=serial, brand_name=d.brand_name, program_name=d.program_name,
+                    description=d.description, background_color=d.background_color,
+                    foreground_color=d.foreground_color, label_color=d.label_color, balance=points,
+                    balance_label=d.balance_label, tier="", tier_label=d.tier_label, member_name=None,
+                    member_since=None, barcode_value=f"TEST-{serial}", message=None, template_version=t.version,
+                    google_class_suffix=suffix or t.google_class_suffix, website=db.get(Store, t.store_id).website,
+                    layout=d.layout, facts=facts or {})
 
 
 def sync_class(db: Session, t: PassTemplate, *, member_id: int | None = None, job_id: int | None = None) -> str:
@@ -122,14 +114,15 @@ def sync_class(db: Session, t: PassTemplate, *, member_id: int | None = None, jo
     callback_url = google_callback_url()
     version, client = t.version, google_client()
     try:
-        logo = google_logo_url(t)
+        design = live_design(t)
+        logo = google_logo_url(t, design)
     except RuntimeError as exc:
         t.google_error = str(exc)
         events.record(db, platform="google", action="upsert_class", outcome="failed", member_id=member_id,
                       job_id=job_id, store_id=t.store_id, detail=str(exc))
         db.commit()
         return str(exc)
-    res = client.upsert_class(class_view(db, t), logo, callback_url, google_hero_url(t))
+    res = client.upsert_class(design_view(db, t, design), logo, callback_url)
     _record_google(db, res, member_id, job_id,
                    f"class {client.class_id_for(t.google_class_suffix)} v{version} "
                    f"(save/delete callbacks {'on' if callback_url else 'OFF - no HTTPS PUBLIC_BASE_URL'})",
@@ -139,6 +132,44 @@ def sync_class(db: Session, t: PassTemplate, *, member_id: int | None = None, jo
     t.google_error = None if res.ok else (res.error or f"HTTP {res.status}")
     db.commit()
     return t.google_error or ""
+
+
+def google_holds(db: Session, t: PassTemplate) -> dict:
+    """Read the published design back from Google and compare, instead of trusting the 200."""
+    design, client = live_design(t), google_client()
+    got = client.get_class(t.google_class_suffix)
+    if not got.ok:
+        return {"confirmed": False, "detail": got.error or f"HTTP {got.status}"}
+    if str(got.data.get("reviewStatus", "")).upper() == "REJECTED":
+        return {"confirmed": False, "detail": "Google rejected this design"}
+    sent = client.class_payload(design_view(db, t, design), google_logo_url(t, design))
+    sent.pop("reviewStatus")  # Google moves this on by itself
+    wrong = missing_from(sent, got.data)
+    return {"confirmed": not wrong, "detail": f"Different on Google: {', '.join(wrong[:3])}" if wrong else ""}
+
+
+def send_test_pass(db: Session, t: PassTemplate, d: Design, user_id: int, name: str) -> str:
+    """Put a design on the designer's own phone without touching customers. It has its own Google
+    class, because everyone holding a pass sees changes to the class it belongs to."""
+    client, serial = google_client(), test_serial(t, user_id)
+    lifetime = 1240
+    view = design_view(db, t, d, serial=serial, suffix=f"{t.google_class_suffix}-test", points=lifetime,
+                       facts=facts_for(serial[-8:], name, lifetime, lifetime, d.tier_thresholds,
+                                       datetime.now(timezone.utc).year))
+    try:
+        steps = (lambda: client.upsert_class(view, google_logo_url(t, d)), lambda: client.upsert_object(view))
+        for step in steps:
+            res = step()
+            _record_google(db, res, None, None, "test pass", store_id=t.store_id)
+            if not res.ok:
+                return res.error or f"HTTP {res.status}"
+    except RuntimeError as exc:
+        return str(exc)
+    return ""
+
+
+def test_serial(t: PassTemplate, user_id: int) -> str:
+    return f"{t.google_class_suffix}-test-{user_id}"
 
 
 def _record_google(db: Session, res: GoogleResult, member_id: int | None, job_id: int | None, what: str,

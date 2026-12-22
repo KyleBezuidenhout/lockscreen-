@@ -1,0 +1,1031 @@
+{
+"AppLinkData": {
+"androidAppLinkInfo": {
+"ref": "AppLinkDataAppLinkInfo"
+},
+"displayText": {
+"ref": "LocalizedString"
+},
+"iosAppLinkInfo": {
+"deprecated": true,
+"ref": "AppLinkDataAppLinkInfo"
+},
+"webAppLinkInfo": {
+"ref": "AppLinkDataAppLinkInfo"
+}
+},
+"AppLinkDataAppLinkInfo": {
+"appLogoImage": {
+"deprecated": true,
+"ref": "Image"
+},
+"appTarget": {
+"ref": "AppLinkDataAppLinkInfoAppTarget"
+},
+"description": {
+"deprecated": true,
+"ref": "LocalizedString"
+},
+"title": {
+"deprecated": true,
+"ref": "LocalizedString"
+}
+},
+"AppLinkDataAppLinkInfoAppTarget": {
+"packageName": {
+"type": "string"
+},
+"targetUri": {
+"ref": "Uri"
+}
+},
+"Barcode": {
+"alternateText": {
+"type": "string"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"renderEncoding": {
+"enum": [
+"RENDER_ENCODING_UNSPECIFIED",
+"UTF_8"
+],
+"type": "string"
+},
+"showCodeText": {
+"ref": "LocalizedString"
+},
+"type": {
+"enum": [
+"BARCODE_TYPE_UNSPECIFIED",
+"AZTEC",
+"aztec",
+"CODE_39",
+"code39",
+"CODE_128",
+"code128",
+"CODABAR",
+"codabar",
+"DATA_MATRIX",
+"dataMatrix",
+"EAN_8",
+"ean8",
+"EAN_13",
+"ean13",
+"EAN13",
+"ITF_14",
+"itf14",
+"PDF_417",
+"pdf417",
+"PDF417",
+"QR_CODE",
+"qrCode",
+"qrcode",
+"UPC_A",
+"upcA",
+"TEXT_ONLY",
+"textOnly"
+],
+"type": "string"
+},
+"value": {
+"type": "string"
+}
+},
+"BarcodeSectionDetail": {
+"fieldSelector": {
+"ref": "FieldSelector"
+}
+},
+"CallbackOptions": {
+"updateRequestUrl": {
+"deprecated": true,
+"type": "string"
+},
+"url": {
+"type": "string"
+}
+},
+"CardBarcodeSectionDetails": {
+"firstBottomDetail": {
+"ref": "BarcodeSectionDetail"
+},
+"firstTopDetail": {
+"ref": "BarcodeSectionDetail"
+},
+"secondTopDetail": {
+"ref": "BarcodeSectionDetail"
+}
+},
+"CardRowOneItem": {
+"item": {
+"ref": "TemplateItem"
+}
+},
+"CardRowTemplateInfo": {
+"oneItem": {
+"ref": "CardRowOneItem"
+},
+"threeItems": {
+"ref": "CardRowThreeItems"
+},
+"twoItems": {
+"ref": "CardRowTwoItems"
+}
+},
+"CardRowThreeItems": {
+"endItem": {
+"ref": "TemplateItem"
+},
+"middleItem": {
+"ref": "TemplateItem"
+},
+"startItem": {
+"ref": "TemplateItem"
+}
+},
+"CardRowTwoItems": {
+"endItem": {
+"ref": "TemplateItem"
+},
+"startItem": {
+"ref": "TemplateItem"
+}
+},
+"CardTemplateOverride": {
+"cardRowTemplateInfos": {
+"ref": "CardRowTemplateInfo",
+"type": "array"
+}
+},
+"ClassTemplateInfo": {
+"cardBarcodeSectionDetails": {
+"ref": "CardBarcodeSectionDetails"
+},
+"cardTemplateOverride": {
+"ref": "CardTemplateOverride"
+},
+"detailsTemplateOverride": {
+"ref": "DetailsTemplateOverride"
+},
+"listTemplateOverride": {
+"ref": "ListTemplateOverride"
+}
+},
+"DateTime": {
+"date": {
+"type": "string"
+}
+},
+"DetailsItemInfo": {
+"item": {
+"ref": "TemplateItem"
+}
+},
+"DetailsTemplateOverride": {
+"detailsItemInfos": {
+"ref": "DetailsItemInfo",
+"type": "array"
+}
+},
+"DiscoverableProgram": {
+"merchantSigninInfo": {
+"ref": "DiscoverableProgramMerchantSigninInfo"
+},
+"merchantSignupInfo": {
+"ref": "DiscoverableProgramMerchantSignupInfo"
+},
+"state": {
+"enum": [
+"STATE_UNSPECIFIED",
+"TRUSTED_TESTERS",
+"trustedTesters",
+"LIVE",
+"live",
+"DISABLED",
+"disabled"
+],
+"type": "string"
+}
+},
+"DiscoverableProgramMerchantSigninInfo": {
+"signinWebsite": {
+"ref": "Uri"
+}
+},
+"DiscoverableProgramMerchantSignupInfo": {
+"signupSharedDatas": {
+"enum": [
+"SHARED_DATA_TYPE_UNSPECIFIED",
+"FIRST_NAME",
+"LAST_NAME",
+"STREET_ADDRESS",
+"ADDRESS_LINE_1",
+"ADDRESS_LINE_2",
+"ADDRESS_LINE_3",
+"CITY",
+"STATE",
+"ZIPCODE",
+"COUNTRY",
+"EMAIL",
+"PHONE"
+],
+"of": "string",
+"type": "array"
+},
+"signupWebsite": {
+"ref": "Uri"
+}
+},
+"FieldReference": {
+"dateFormat": {
+"enum": [
+"DATE_FORMAT_UNSPECIFIED",
+"DATE_TIME",
+"dateTime",
+"DATE_ONLY",
+"dateOnly",
+"TIME_ONLY",
+"timeOnly",
+"DATE_TIME_YEAR",
+"dateTimeYear",
+"DATE_YEAR",
+"dateYear",
+"YEAR_MONTH",
+"YEAR_MONTH_DAY"
+],
+"type": "string"
+},
+"fieldPath": {
+"type": "string"
+}
+},
+"FieldSelector": {
+"fields": {
+"ref": "FieldReference",
+"type": "array"
+}
+},
+"FirstRowOption": {
+"fieldOption": {
+"ref": "FieldSelector"
+},
+"transitOption": {
+"enum": [
+"TRANSIT_OPTION_UNSPECIFIED",
+"ORIGIN_AND_DESTINATION_NAMES",
+"originAndDestinationNames",
+"ORIGIN_AND_DESTINATION_CODES",
+"originAndDestinationCodes",
+"ORIGIN_NAME",
+"originName"
+],
+"type": "string"
+}
+},
+"GroupingInfo": {
+"groupingId": {
+"type": "string"
+},
+"sortIndex": {
+"type": "integer"
+}
+},
+"Image": {
+"contentDescription": {
+"ref": "LocalizedString"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"privateImageId": {
+"type": "string"
+},
+"sourceUri": {
+"ref": "ImageUri"
+}
+},
+"ImageModuleData": {
+"id": {
+"type": "string"
+},
+"mainImage": {
+"ref": "Image"
+}
+},
+"ImageUri": {
+"description": {
+"deprecated": true,
+"type": "string"
+},
+"localizedDescription": {
+"deprecated": true,
+"ref": "LocalizedString"
+},
+"uri": {
+"type": "string"
+}
+},
+"InfoModuleData": {
+"labelValueRows": {
+"ref": "LabelValueRow",
+"type": "array"
+},
+"showLastUpdateTime": {
+"deprecated": true,
+"type": "boolean"
+}
+},
+"LabelValue": {
+"label": {
+"type": "string"
+},
+"localizedLabel": {
+"ref": "LocalizedString"
+},
+"localizedValue": {
+"ref": "LocalizedString"
+},
+"value": {
+"type": "string"
+}
+},
+"LabelValueRow": {
+"columns": {
+"ref": "LabelValue",
+"type": "array"
+}
+},
+"LatLongPoint": {
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"latitude": {
+"type": "number"
+},
+"longitude": {
+"type": "number"
+}
+},
+"LinksModuleData": {
+"uris": {
+"ref": "Uri",
+"type": "array"
+}
+},
+"ListTemplateOverride": {
+"firstRowOption": {
+"ref": "FirstRowOption"
+},
+"secondRowOption": {
+"ref": "FieldSelector"
+},
+"thirdRowOption": {
+"deprecated": true,
+"ref": "FieldSelector"
+}
+},
+"LocalizedString": {
+"defaultValue": {
+"ref": "TranslatedString"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"translatedValues": {
+"ref": "TranslatedString",
+"type": "array"
+}
+},
+"LoyaltyClass": {
+"accountIdLabel": {
+"type": "string"
+},
+"accountNameLabel": {
+"type": "string"
+},
+"allowMultipleUsersPerObject": {
+"deprecated": true,
+"type": "boolean"
+},
+"appLinkData": {
+"ref": "AppLinkData"
+},
+"callbackOptions": {
+"ref": "CallbackOptions"
+},
+"classTemplateInfo": {
+"ref": "ClassTemplateInfo"
+},
+"countryCode": {
+"type": "string"
+},
+"discoverableProgram": {
+"ref": "DiscoverableProgram"
+},
+"enableSmartTap": {
+"type": "boolean"
+},
+"heroImage": {
+"ref": "Image"
+},
+"hexBackgroundColor": {
+"type": "string"
+},
+"homepageUri": {
+"ref": "Uri"
+},
+"id": {
+"type": "string"
+},
+"imageModulesData": {
+"ref": "ImageModuleData",
+"type": "array"
+},
+"infoModuleData": {
+"deprecated": true,
+"ref": "InfoModuleData"
+},
+"issuerName": {
+"type": "string"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"linksModuleData": {
+"ref": "LinksModuleData"
+},
+"localizedAccountIdLabel": {
+"ref": "LocalizedString"
+},
+"localizedAccountNameLabel": {
+"ref": "LocalizedString"
+},
+"localizedIssuerName": {
+"ref": "LocalizedString"
+},
+"localizedProgramName": {
+"ref": "LocalizedString"
+},
+"localizedRewardsTier": {
+"ref": "LocalizedString"
+},
+"localizedRewardsTierLabel": {
+"ref": "LocalizedString"
+},
+"localizedSecondaryRewardsTier": {
+"ref": "LocalizedString"
+},
+"localizedSecondaryRewardsTierLabel": {
+"ref": "LocalizedString"
+},
+"locations": {
+"deprecated": true,
+"ref": "LatLongPoint",
+"type": "array"
+},
+"merchantLocations": {
+"ref": "MerchantLocation",
+"type": "array"
+},
+"messages": {
+"ref": "Message",
+"type": "array"
+},
+"multipleDevicesAndHoldersAllowedStatus": {
+"enum": [
+"STATUS_UNSPECIFIED",
+"MULTIPLE_HOLDERS",
+"ONE_USER_ALL_DEVICES",
+"ONE_USER_ONE_DEVICE",
+"multipleHolders",
+"oneUserAllDevices",
+"oneUserOneDevice"
+],
+"type": "string"
+},
+"notifyPreference": {
+"enum": [
+"NOTIFICATION_SETTINGS_FOR_UPDATES_UNSPECIFIED",
+"NOTIFY_ON_UPDATE"
+],
+"type": "string"
+},
+"programLogo": {
+"ref": "Image"
+},
+"programName": {
+"type": "string"
+},
+"redemptionIssuers": {
+"of": "string",
+"type": "array"
+},
+"review": {
+"ref": "Review"
+},
+"reviewStatus": {
+"enum": [
+"REVIEW_STATUS_UNSPECIFIED",
+"UNDER_REVIEW",
+"underReview",
+"APPROVED",
+"approved",
+"REJECTED",
+"rejected",
+"DRAFT",
+"draft"
+],
+"type": "string"
+},
+"rewardsTier": {
+"type": "string"
+},
+"rewardsTierLabel": {
+"type": "string"
+},
+"secondaryRewardsTier": {
+"type": "string"
+},
+"secondaryRewardsTierLabel": {
+"type": "string"
+},
+"securityAnimation": {
+"ref": "SecurityAnimation"
+},
+"textModulesData": {
+"ref": "TextModuleData",
+"type": "array"
+},
+"valueAddedModuleData": {
+"ref": "ValueAddedModuleData",
+"type": "array"
+},
+"version": {
+"deprecated": true,
+"type": "string"
+},
+"viewUnlockRequirement": {
+"enum": [
+"VIEW_UNLOCK_REQUIREMENT_UNSPECIFIED",
+"UNLOCK_NOT_REQUIRED",
+"UNLOCK_REQUIRED_TO_VIEW"
+],
+"type": "string"
+},
+"wideProgramLogo": {
+"ref": "Image"
+},
+"wordMark": {
+"deprecated": true,
+"ref": "Image"
+}
+},
+"LoyaltyObject": {
+"accountId": {
+"type": "string"
+},
+"accountName": {
+"type": "string"
+},
+"appLinkData": {
+"ref": "AppLinkData"
+},
+"barcode": {
+"ref": "Barcode"
+},
+"classId": {
+"type": "string"
+},
+"classReference": {
+"ref": "LoyaltyClass"
+},
+"disableExpirationNotification": {
+"type": "boolean"
+},
+"groupingInfo": {
+"ref": "GroupingInfo"
+},
+"hasLinkedDevice": {
+"type": "boolean"
+},
+"hasUsers": {
+"type": "boolean"
+},
+"heroImage": {
+"ref": "Image"
+},
+"id": {
+"type": "string"
+},
+"imageModulesData": {
+"ref": "ImageModuleData",
+"type": "array"
+},
+"infoModuleData": {
+"ref": "InfoModuleData"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"linkedObjectIds": {
+"of": "string",
+"type": "array"
+},
+"linkedOfferIds": {
+"of": "string",
+"type": "array"
+},
+"linksModuleData": {
+"ref": "LinksModuleData"
+},
+"locations": {
+"deprecated": true,
+"ref": "LatLongPoint",
+"type": "array"
+},
+"loyaltyPoints": {
+"ref": "LoyaltyPoints"
+},
+"merchantLocations": {
+"ref": "MerchantLocation",
+"type": "array"
+},
+"messages": {
+"ref": "Message",
+"type": "array"
+},
+"notifyPreference": {
+"enum": [
+"NOTIFICATION_SETTINGS_FOR_UPDATES_UNSPECIFIED",
+"NOTIFY_ON_UPDATE"
+],
+"type": "string"
+},
+"passConstraints": {
+"ref": "PassConstraints"
+},
+"rotatingBarcode": {
+"ref": "RotatingBarcode"
+},
+"saveRestrictions": {
+"ref": "SaveRestrictions"
+},
+"secondaryLoyaltyPoints": {
+"ref": "LoyaltyPoints"
+},
+"smartTapRedemptionValue": {
+"type": "string"
+},
+"state": {
+"enum": [
+"STATE_UNSPECIFIED",
+"ACTIVE",
+"active",
+"COMPLETED",
+"completed",
+"EXPIRED",
+"expired",
+"INACTIVE",
+"inactive"
+],
+"type": "string"
+},
+"textModulesData": {
+"ref": "TextModuleData",
+"type": "array"
+},
+"validTimeInterval": {
+"ref": "TimeInterval"
+},
+"valueAddedModuleData": {
+"ref": "ValueAddedModuleData",
+"type": "array"
+},
+"version": {
+"deprecated": true,
+"type": "string"
+}
+},
+"LoyaltyPoints": {
+"balance": {
+"ref": "LoyaltyPointsBalance"
+},
+"label": {
+"type": "string"
+},
+"localizedLabel": {
+"ref": "LocalizedString"
+}
+},
+"LoyaltyPointsBalance": {
+"double": {
+"type": "number"
+},
+"int": {
+"type": "integer"
+},
+"money": {
+"ref": "Money"
+},
+"string": {
+"type": "string"
+}
+},
+"MerchantLocation": {
+"latitude": {
+"type": "number"
+},
+"longitude": {
+"type": "number"
+}
+},
+"Message": {
+"body": {
+"type": "string"
+},
+"displayInterval": {
+"ref": "TimeInterval"
+},
+"header": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"localizedBody": {
+"ref": "LocalizedString"
+},
+"localizedHeader": {
+"ref": "LocalizedString"
+},
+"messageType": {
+"enum": [
+"MESSAGE_TYPE_UNSPECIFIED",
+"TEXT",
+"text",
+"EXPIRATION_NOTIFICATION",
+"expirationNotification",
+"TEXT_AND_NOTIFY"
+],
+"type": "string"
+}
+},
+"ModuleViewConstraints": {
+"displayInterval": {
+"ref": "TimeInterval"
+}
+},
+"Money": {
+"currencyCode": {
+"type": "string"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"micros": {
+"type": "string"
+}
+},
+"PassConstraints": {
+"nfcConstraint": {
+"enum": [
+"NFC_CONSTRAINT_UNSPECIFIED",
+"BLOCK_PAYMENT",
+"BLOCK_CLOSED_LOOP_TRANSIT"
+],
+"of": "string",
+"type": "array"
+},
+"screenshotEligibility": {
+"enum": [
+"SCREENSHOT_ELIGIBILITY_UNSPECIFIED",
+"ELIGIBLE",
+"INELIGIBLE"
+],
+"type": "string"
+}
+},
+"Review": {
+"comments": {
+"type": "string"
+}
+},
+"RotatingBarcode": {
+"alternateText": {
+"type": "string"
+},
+"initialRotatingBarcodeValues": {
+"ref": "RotatingBarcodeValues"
+},
+"renderEncoding": {
+"enum": [
+"RENDER_ENCODING_UNSPECIFIED",
+"UTF_8"
+],
+"type": "string"
+},
+"showCodeText": {
+"ref": "LocalizedString"
+},
+"totpDetails": {
+"ref": "RotatingBarcodeTotpDetails"
+},
+"type": {
+"enum": [
+"BARCODE_TYPE_UNSPECIFIED",
+"AZTEC",
+"aztec",
+"CODE_39",
+"code39",
+"CODE_128",
+"code128",
+"CODABAR",
+"codabar",
+"DATA_MATRIX",
+"dataMatrix",
+"EAN_8",
+"ean8",
+"EAN_13",
+"ean13",
+"EAN13",
+"ITF_14",
+"itf14",
+"PDF_417",
+"pdf417",
+"PDF417",
+"QR_CODE",
+"qrCode",
+"qrcode",
+"UPC_A",
+"upcA",
+"TEXT_ONLY",
+"textOnly"
+],
+"type": "string"
+},
+"valuePattern": {
+"type": "string"
+}
+},
+"RotatingBarcodeTotpDetails": {
+"algorithm": {
+"enum": [
+"TOTP_ALGORITHM_UNSPECIFIED",
+"TOTP_SHA1"
+],
+"type": "string"
+},
+"parameters": {
+"ref": "RotatingBarcodeTotpDetailsTotpParameters",
+"type": "array"
+},
+"periodMillis": {
+"type": "string"
+}
+},
+"RotatingBarcodeTotpDetailsTotpParameters": {
+"key": {
+"type": "string"
+},
+"valueLength": {
+"type": "integer"
+}
+},
+"RotatingBarcodeValues": {
+"periodMillis": {
+"type": "string"
+},
+"startDateTime": {
+"type": "string"
+},
+"values": {
+"of": "string",
+"type": "array"
+}
+},
+"SaveRestrictions": {
+"restrictToEmailSha256": {
+"type": "string"
+}
+},
+"SecurityAnimation": {
+"animationType": {
+"enum": [
+"ANIMATION_UNSPECIFIED",
+"FOIL_SHIMMER",
+"foilShimmer"
+],
+"type": "string"
+}
+},
+"TemplateItem": {
+"firstValue": {
+"ref": "FieldSelector"
+},
+"predefinedItem": {
+"enum": [
+"PREDEFINED_ITEM_UNSPECIFIED",
+"FREQUENT_FLYER_PROGRAM_NAME_AND_NUMBER",
+"frequentFlyerProgramNameAndNumber",
+"FLIGHT_NUMBER_AND_OPERATING_FLIGHT_NUMBER",
+"flightNumberAndOperatingFlightNumber"
+],
+"type": "string"
+},
+"secondValue": {
+"ref": "FieldSelector"
+}
+},
+"TextModuleData": {
+"body": {
+"type": "string"
+},
+"header": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"localizedBody": {
+"ref": "LocalizedString"
+},
+"localizedHeader": {
+"ref": "LocalizedString"
+}
+},
+"TimeInterval": {
+"end": {
+"ref": "DateTime"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"start": {
+"ref": "DateTime"
+}
+},
+"TranslatedString": {
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"language": {
+"type": "string"
+},
+"value": {
+"type": "string"
+}
+},
+"Uri": {
+"description": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"kind": {
+"deprecated": true,
+"type": "string"
+},
+"localizedDescription": {
+"ref": "LocalizedString"
+},
+"uri": {
+"type": "string"
+}
+},
+"ValueAddedModuleData": {
+"body": {
+"ref": "LocalizedString"
+},
+"header": {
+"ref": "LocalizedString"
+},
+"image": {
+"ref": "Image"
+},
+"sortIndex": {
+"type": "integer"
+},
+"uri": {
+"type": "string"
+},
+"viewConstraints": {
+"ref": "ModuleViewConstraints"
+}
+}
+}

@@ -42,6 +42,7 @@ MIGRATIONS = (
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS show_tier BOOLEAN NOT NULL DEFAULT true",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS custom_fields JSON NOT NULL DEFAULT '[]'",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS draft JSON",
+    "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS layout JSON",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_class_suffix VARCHAR(80) UNIQUE",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_error TEXT",

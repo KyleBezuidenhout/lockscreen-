@@ -50,6 +50,6 @@ export default function App() {
       : !c.onboarded ? <Setup key={c.id} first onSaved={async () => { location.hash = '#/studio'; await load() }} />
       : page === 'customers' ? <Customers key={c.id} />
       : page === 'business' ? <Setup key={c.id} onSaved={load} />
-      : <Studio key={c.id} onPublished={load} />}
+      : <Studio key={c.id} admin={me.is_admin} onPublished={load} />}
   </>
 }

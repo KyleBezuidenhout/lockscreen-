@@ -182,6 +182,8 @@ class PassTemplate(Base):
     show_balance: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     show_tier: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     custom_fields: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # [{"label","value"}]
+    # Blocks (services/design.py). Null for designs published before blocks: derived from the columns above.
+    layout: Mapped[dict | None] = mapped_column(JSON)
     # The columns above are what is LIVE. Unpublished studio edits wait here.
     draft: Mapped[dict | None] = mapped_column(JSON)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -192,6 +194,18 @@ class PassTemplate(Base):
     google_class_synced_version: Mapped[int | None] = mapped_column(Integer)
     google_callback_synced_url: Mapped[str | None] = mapped_column(String(500))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SavedDesign(Base):
+    """A named design to start from again. Shared ones come from the admin and every client sees them."""
+    __tablename__ = "saved_designs"
+    __table_args__ = (UniqueConstraint("store_id", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    design: Mapped[dict] = mapped_column(JSON)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class WalletPass(Base):

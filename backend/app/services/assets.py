@@ -4,13 +4,13 @@ import re
 import uuid
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 from ..config import get_settings
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_PIXELS = 40_000_000
-BANNER_SIZE = (1032, 812)  # Google's recommended hero image
+KINDS = ("logo", "icon", "hero", "wide", "image")
 
 
 def assets_dir() -> Path:
@@ -102,9 +102,36 @@ def render(kind: str, *, logo_asset: str | None, icon_asset: str | None, brand: 
 
 def owned_by(store_id: int, name: str | None) -> bool:
     """Uploads carry their client's id, so a client can only ever reference its own files."""
-    return not name or bool(re.fullmatch(rf"s{store_id}-(logo|icon|hero)-[0-9a-f]{{12}}\.png", name))
+    return not name or bool(re.fullmatch(rf"s{store_id}-({'|'.join(KINDS)})-[0-9a-f]{{12}}\.png", name))
 
 
-def banner(name: str | None) -> bytes | None:
+def clone(store_id: int, name: str | None) -> str | None:
+    """A shared design's images are copied, so a client only ever uses files of its own."""
+    if not name or owned_by(store_id, name) or load_asset(name) is None:
+        return name if name and owned_by(store_id, name) else None
+    kind = next((k for k in KINDS if f"-{k}-" in name), "image")
+    new = f"s{store_id}-{kind}-{uuid.uuid4().hex[:12]}.png"
+    (assets_dir() / new).write_bytes((assets_dir() / name).read_bytes())
+    return new
+
+
+def crop(img: Image.Image, size: tuple[int, int], fit_mode: str, x: int, y: int, zoom: int) -> Image.Image:
+    """The studio previews this with object-fit, object-position and scale, which use the same maths."""
+    if fit_mode == "contain":
+        return fit(img, size)
+    scale = min(img.width / size[0], img.height / size[1]) * 100 / zoom
+    w, h = size[0] * scale, size[1] * scale
+    left, top = max(0.0, (img.width - w) * x / 100), max(0.0, (img.height - h) * y / 100)
+    # Rounding can land a hair outside the image, which Pillow refuses.
+    return img.resize(size, Image.LANCZOS, box=(left, top, min(img.width, left + w), min(img.height, top + h)))
+
+
+def logo_tile(name: str | None, letters: str | None, bg: str, fg: str, scale: int) -> Image.Image:
+    """Google crops the logo to a circle, so it sits on a full square of color."""
+    size = (660, 660)
     src = load_asset(name)
-    return png_bytes(ImageOps.fit(src, BANNER_SIZE, Image.LANCZOS)) if src else None
+    if src is None:
+        return placeholder(size, " ".join(letters or "?"), bg, fg)
+    tile, inner = Image.new("RGBA", size, _hex_to_rgb(bg) + (255,)), fit(src, (660 * scale // 100,) * 2)
+    tile.alpha_composite(inner, ((660 - inner.width) // 2,) * 2)
+    return tile

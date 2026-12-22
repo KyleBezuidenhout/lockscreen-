@@ -15,7 +15,7 @@ def test_save_link_creates_class_and_object(client, member, google_env):
     oid = f"{ISSUER}.{member['serial_number']}"
     assert claims["typ"] == "savetowallet" and claims["payload"]["loyaltyObjects"] == [{"id": oid}]
     cls = fake.store[f"loyaltyClass/{ISSUER}.loyalty_v1"]
-    assert cls["programLogo"]["sourceUri"]["uri"].startswith("https://tunnel.example.test/brand/google-logo.png")
+    assert cls["programLogo"]["sourceUri"]["uri"].startswith("https://tunnel.example.test/img/")
     obj = fake.store[f"loyaltyObject/{oid}"]
     assert obj["loyaltyPoints"]["balance"] == {"int": 0} and obj["classId"] == f"{ISSUER}.loyalty_v1"
     # no notification on first issue
