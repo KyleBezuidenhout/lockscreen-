@@ -71,6 +71,19 @@ def _pack(sql):
     return base64.b64encode(gzip.compress(sql.encode())).decode()
 
 
+def _pack_files(files):
+    import base64
+    import io
+    import tarfile
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return base64.b64encode(out.getvalue()).decode()
+
+
 def test_a_copy_loads_once_and_a_broken_one_changes_nothing(client, monkeypatch):
     from sqlalchemy import text
 
@@ -90,7 +103,11 @@ def test_a_copy_loads_once_and_a_broken_one_changes_nothing(client, monkeypatch)
         assert count("stores") == 1
         monkeypatch.setenv("LOAD_COPY_ID", "good")
         monkeypatch.setenv("LOAD_COPY_SQL", _pack("\\restrict x\nCREATE TABLE public.t (a int);\nINSERT INTO public.t VALUES (7);\n"))
+        packed = _pack_files({"s1-logo-a.png": b"img" * 9000})
+        monkeypatch.setenv("LOAD_COPY_FILES_1", packed[:100])
+        monkeypatch.setenv("LOAD_COPY_FILES_2", packed[100:])
         assert load_copy.run() is True and count("public.t") == 1
+        assert (get_settings().storage_dir / "assets" / "s1-logo-a.png").read_bytes() == b"img" * 9000
         with engine.begin() as c:
             c.execute(text("insert into public.t values (8)"))
         assert load_copy.run() is False and count("public.t") == 2
