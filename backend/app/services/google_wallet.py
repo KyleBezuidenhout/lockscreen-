@@ -98,6 +98,9 @@ def missing_from(sent, held, path: str = "") -> list[str]:
         if not isinstance(held, list) or len(held) != len(sent):
             return [path] if sent or held else []
         return [m for i, (a, b) in enumerate(zip(sent, held)) for m in missing_from(a, b, f"{path}[{i}]")]
+    # Google may answer ONE_USER_ALL_DEVICES as oneUserAllDevices: the same setting, its older spelling.
+    if isinstance(sent, str) and isinstance(held, str) and "_" in sent and sent.isupper():
+        sent, held = sent.replace("_", "").lower(), held.replace("_", "").lower()
     return [] if sent == held else [path]
 
 

@@ -378,3 +378,10 @@ def test_sample_points_suit_the_levels():
     assert sample_points({"Bronze": 0, "Silver": 500, "Gold": 1500}) == 1240
     assert sample_points({"Setting up": 0, "Live": 100}) == 80
     assert sample_points({"Member": 0}) == 1240
+
+
+def test_googles_older_spelling_of_a_setting_is_not_a_difference():
+    from app.services.google_wallet import missing_from
+    assert missing_from({"a": "ONE_USER_ALL_DEVICES"}, {"a": "oneUserAllDevices"}) == []
+    assert missing_from({"a": "ONE_USER_ALL_DEVICES"}, {"a": "multipleHolders"}) == ["a"]
+    assert missing_from({"a": "Setup status"}, {"a": "setup status"}) == ["a"]
