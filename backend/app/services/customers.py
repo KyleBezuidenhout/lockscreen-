@@ -156,6 +156,6 @@ def links_csv(db: Session, store: Store, base: str, saved: set[int]) -> str:
     w = csv.writer(out)
     w.writerow(["email", "first_name", "last_name", "customer_id", "pass_link", "saved_on_phone"])
     for m in db.scalars(select(Member).where(Member.store_id == store.id).order_by(Member.id)):
-        w.writerow([_cell(m.email), _cell(m.first_name), _cell(m.last_name), _cell(m.external_customer_id or ""),
+        w.writerow([_cell(m.email or ""), _cell(m.first_name), _cell(m.last_name), _cell(m.external_customer_id or ""),
                     f"{base}/join/{m.serial_number}", "yes" if m.id in saved else "no"])
     return "\ufeff" + out.getvalue()  # the mark makes Excel read accents correctly

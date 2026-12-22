@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import desc, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -47,7 +47,7 @@ def _public_join_url(serial: str) -> str | None:
 
 def member_summary(db: Session, m: Member, t: PassTemplate | None = None) -> dict:
     t = t or get_template(db, m.store_id)
-    return {"id": m.id, "email": m.email, "first_name": m.first_name, "last_name": m.last_name,
+    return {"id": m.id, "email": m.email or "", "first_name": m.first_name, "last_name": m.last_name,
             "name": m.display_name, "serial_number": m.serial_number, "points_balance": m.points_balance,
             "lifetime_points": m.lifetime_points, "tier": tier_for(m.lifetime_points, t.tier_thresholds or {}),
             "pass_message": m.pass_message, "source": m.source, "created_at": _iso(m.created_at),
@@ -73,10 +73,22 @@ def status(store: Store = Depends(ready_workspace), db: Session = Depends(get_db
 
 # ---------------------------------------------------------------- members
 class MemberIn(BaseModel):
-    email: EmailStr
+    email: EmailStr | None = None
     first_name: str = Field(default="", max_length=100)
     last_name: str = Field(default="", max_length=100)
     external_customer_id: str | None = Field(default=None, max_length=100)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _blank(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @model_validator(mode="after")
+    def _someone(self):
+        self.first_name, self.last_name = self.first_name.strip(), self.last_name.strip()
+        if not (self.email or self.first_name or self.last_name):
+            raise ValueError("Add a name or an email")
+        return self
 
 
 @router.get("/members")
@@ -88,7 +100,7 @@ def list_members(store: Store = Depends(ready_workspace), db: Session = Depends(
 
 @router.post("/members", status_code=201)
 def create_member(body: MemberIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
-    m = Member(store_id=store.id, email=body.email.lower(), first_name=body.first_name, last_name=body.last_name,
+    m = Member(store_id=store.id, email=body.email.lower() if body.email else None, first_name=body.first_name, last_name=body.last_name,
                external_customer_id=body.external_customer_id)
     db.add(m)
     try:

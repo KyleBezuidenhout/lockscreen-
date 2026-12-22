@@ -24,6 +24,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # create_all never alters an existing table, and this slice has no Alembic. Columns added after
 # a database already exists go here; each statement must be safe to run on every startup.
 MIGRATIONS = (
+    "ALTER TABLE members ALTER COLUMN email DROP NOT NULL",
     "ALTER TABLE members ADD COLUMN IF NOT EXISTS updates_suppressed_at TIMESTAMPTZ",
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS google_removed_at TIMESTAMPTZ",
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_callback_synced_url VARCHAR(500)",

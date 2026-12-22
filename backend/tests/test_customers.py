@@ -215,3 +215,19 @@ def test_public_pages_stay_readable_on_any_brand_color(acme, page, background, i
     acme.post("/api/studio/publish")
     with phone() as p:
         assert f"background:{background};color:{ink};" in p.get(page).text
+
+
+def test_a_customer_added_by_hand_needs_a_name_but_no_email(make_client, google_env):
+    c = make_client("noemail@acme.example.com", "Acme")
+    two = [c.post("/api/members", json={"email": "", "first_name": " Sam ", "last_name": ""}) for _ in range(2)]
+    assert [r.status_code for r in two] == [201, 201] and two[0].json()["name"] == "Sam"
+    assert two[0].json()["email"] == ""
+    assert c.post("/api/members", json={"email": "", "first_name": " "}).status_code == 422
+    assert c.post("/api/members", json={"email": "nope", "first_name": "Sam"}).status_code == 422
+    assert c.post("/api/members", json={"email": "sam@x.co", "first_name": "Sam"}).status_code == 201
+    assert c.post("/api/members", json={"email": "SAM@x.co", "first_name": "Sam"}).status_code == 409
+    c.post("/api/studio/publish")
+    mid = two[0].json()["id"]
+    assert c.get(f"/api/members/{mid}").json()["pass_view"]["facts"]["name"] == "Sam"
+    assert c.post(f"/api/members/{mid}/google/save-link").status_code == 200
+    assert ",Sam," in c.get("/api/members/links.csv").text

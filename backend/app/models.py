@@ -86,7 +86,7 @@ class Member(Base):
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"))
-    email: Mapped[str] = mapped_column(String(320))
+    email: Mapped[str | None] = mapped_column(String(320))  # optional when added by hand
     first_name: Mapped[str] = mapped_column(String(100), default="")
     last_name: Mapped[str] = mapped_column(String(100), default="")
     external_customer_id: Mapped[str | None] = mapped_column(String(100))  # stand-in for a Shopify customer id
@@ -112,7 +112,7 @@ class Member(Base):
 
     @property
     def display_name(self) -> str:
-        return f"{self.first_name} {self.last_name}".strip() or self.email
+        return f"{self.first_name} {self.last_name}".strip() or self.email or "Member"
 
     @property
     def updates_suppressed(self) -> bool:
