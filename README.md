@@ -1,27 +1,152 @@
-# Latch retention workspace
+# Wallet pass platform
 
-## Branches
+**Agent taking over: this README is your handoff and your checklist.** Read it all, then work through the [checklist](#checklist) from the top. Tick each box (`- [x]`) in the same commit that completes it, and add a line to the [progress log](#progress-log). The first unticked box is always what to do next.
 
-- `main`: full project workspace, including app source and saved reference material.
-- `app-prototype`: application-root branch for running the interactive dashboard locally.
+## What we are building
 
-## Run the app
+A website where a business (a "client") signs up, enters its business and brand details, and automatically gets its own branded wallet pass program. It can then issue passes to its own customers and push updates to their lock screens.
 
-From the `app` directory on `main`, or the repository root on `app-prototype`:
+Superwave owns the platform accounts and every client sits underneath them. Clients never open a Google or Apple developer console, supply an API key, or wait for an approval.
 
-```bash
-npm install
-npm run dev
+First use case: application and deal-status updates. A customer adds a pass at the end of an application. When the status changes in the client's CRM, the pass updates and the phone shows a notification. Loyalty points, which the prototype uses today, stay as a second pass type.
+
+## How client accounts work
+
+| Level | Google | Apple |
+|---|---|---|
+| Superwave, once | One issuer account | One Developer Program team |
+| Each client | One **class** | One **Pass Type ID** and certificate |
+| Each end customer | One **object** | One signed `.pkpass` |
+
+Never create a Google issuer per client. Each new issuer needs its own approval, which breaks instant signup.
+
+**Apple is on hold** until the developer account exists. Build its side now behind the same interface, switched off. Adding credentials later must switch it on without a rewrite.
+
+## Current state (2026-12-22)
+
+Working:
+- Google Wallet: create a class, issue a pass, build a save link, update and notify. Google's live API shows the existing class as `approved`.
+- Device-aware install page and QR code, opt-out links, delivery history, points ledger.
+- 72 backend tests pass (platform calls are faked) and the front end builds.
+
+Not done or not proven:
+- No pass has been confirmed on a physical phone.
+- One business only. No login, no client signup, no data separation.
+- Google callback signature checks have not seen live traffic.
+- Apple signing, push and provisioning code exists but has never run against Apple.
+- Only the **Wallet pass** and **Members** pages use real data. The rest is demo data.
+- The original dashboard styling is lost. `app/src/index.css` is a template, so the UI needs a new design.
+- `research/` is third-party reference material. Do not ship its code or styling.
+
+## Architecture
+
+```
+React app (app/, port 5173)
+   |
+   v
+Admin API  127.0.0.1:8000   /api/*   NO LOGIN YET: keep private
+Public API 127.0.0.1:8001   install pages, platform callbacks <- HTTPS tunnel <- phones
+   |
+   +-- PostgreSQL 16
+   +-- Google Wallet API
+   +-- Apple push and App Store Connect (off for now)
 ```
 
-Create a production build with `npm run build`.
+| Area | Where |
+|---|---|
+| Single-client assumption | `backend/app/tenancy.py` |
+| Data model | `backend/app/models.py` |
+| Shared pass definition for both platforms | `backend/app/services/pass_view.py` |
+| Google classes, objects, notifications | `backend/app/services/google_wallet.py` |
+| Sync and delivery recording | `backend/app/services/wallet.py` |
+| Push queue (in-process, not durable) | `backend/app/services/push.py` |
+| Apple passes, push, provisioning | `backend/app/services/apple_pass.py`, `apns.py`, `asc.py`, `backend/app/provision.py` |
+| Install, opt-out and logo routes | `backend/app/routers/public.py` |
+| Front-end API client | `app/src/api.ts` |
 
-## Status
+[backend/README.md](backend/README.md) has every environment variable, the run commands and the full phone test.
 
-This is an interactive front-end prototype with fictional demo data. Production authentication, databases, real wallet delivery, store integrations, billing and live messaging are not implemented. No real notifications are sent.
+## Credentials
 
-## Wallet slice (internal testing)
+**Credentials are not in this repo and must never be committed.** The owner sends `wallet-handoff-PRIVATE.tar.gz` separately. It holds the backend env file, Google service account key, tunnel credential and database dump, with its own install README.
 
-`backend/` holds a single-tenant FastAPI + Postgres backend that issues real Apple and Google Wallet
-loyalty passes and pushes balance updates to them. The **Wallet pass** and **Members** pages in `app/`
-are wired to it. Setup, env vars and the manual device test are in [backend/README.md](backend/README.md).
+Keep `APP_SECRET_KEY` unchanged. It derives the callback URL, opt-out links and encrypted tokens.
+
+## Checklist
+
+### 0. Set up and prove Google works
+- [ ] Clone the `wallet-slice` branch and install the private credentials with file mode 600
+- [ ] Start Postgres with `backend/scripts/db.sh`, then restore the database dump **before** the first backend start
+- [ ] Create a separate `wallet_test` database, then get all backend tests and the front-end build passing
+- [ ] Ask the owner to stop the tunnel and backend on their Mac, **then** start the tunnel here. Running both splits traffic between two databases
+- [ ] Owner saves a pass on a real Android phone, using a Google account that has no access to the issuer. This also proves publishing access is live
+- [ ] Push an update and confirm the phone shows it
+- [ ] Check a real Google callback is recorded as `verified`, then set `GOOGLE_CALLBACK_REQUIRE_SIGNATURE=true`
+
+Waiting on the owner for the phone test? Continue with section 1.
+
+### 1. Support many clients
+- [ ] Add Alembic migrations before changing the schema
+- [ ] Replace `get_store()` and `get_template()`: admin routes use the logged-in client, public and background code uses `member.store_id`
+- [ ] Store a Google class id per client. Keep `loyalty_v1` for the existing one. `GoogleWalletClient.class_id` is global today
+- [ ] Generate class ids from an internal id, not the business name, because classes cannot be deleted
+- [ ] Create the class directly at onboarding and make it safe to retry. Today it only syncs when a member does
+- [ ] Give each client its own logo URL. `/brand/google-logo.png` serves one logo for everyone
+- [ ] Add an owner check to every lookup by id: members, pushes, jobs and events. `PushJob` and `DeliveryEvent` need a store column
+- [ ] Put uploaded logos on backed-up storage
+- [ ] Test that client A cannot read, change or push to anything of client B
+
+### 2. Prepare Apple, switched off
+- [ ] Put Google and Apple behind one interface: provision, issue, update, notify, status
+- [ ] Track a state per client and platform: `not_available`, `provisioning`, `active`, `failed`, `suspended`
+- [ ] With `ASC_*` empty, show "Apple Wallet coming soon" and keep everything else working
+- [ ] Load signing and push certificates per client. They come from one global setting today
+- [ ] Encrypt client keys at rest, with the encryption key in the environment
+- [ ] Add a command that provisions Apple for existing clients once credentials arrive
+- [ ] Schedule yearly certificate rotation
+- [ ] Test both modes with Apple calls faked. `python -m app.provision new` creates a permanent identifier, so never use it as a test
+
+### 3. Accounts and security
+- [ ] Sign-up with email verification, login, password reset and secure HTTP-only sessions
+- [ ] CSRF protection, rate limits and audit log
+- [ ] Client roles, plus a separate Superwave admin role
+- [ ] Expose the admin API only after all of section 3 and the isolation test pass
+
+### 4. Client signup and dashboard
+- [ ] Design a new UI and remove or hide the demo pages
+- [ ] Onboarding: business details, brand description, logo, colors, live pass preview, consent terms
+- [ ] Create the client's Google class automatically and finish with a test pass QR code
+- [ ] Add customers one at a time, by CSV, or through a public join page per client
+- [ ] Pass designer, status updates, push and delivery history
+
+### 5. Deal status and API
+- [ ] Add a deal-status pass type beside loyalty
+- [ ] Add API keys per client and an endpoint to create a pass and change its status
+- [ ] Add signed, retry-safe CRM webhooks. Ask the owner which CRM comes first
+
+### 6. Launch
+- [ ] Verify the business domain before public issuing, to prevent brand impersonation. Keep it automatic
+- [ ] Per-client send limits, consent warranty and a Superwave suspend switch
+- [ ] Durable job queue, backups with a tested restore, monitoring and alerts
+- [ ] Final test: a new client goes from signup to a branded pass on a real phone with no help from Superwave
+
+### 7. When the Apple account arrives
+- [ ] Add the `ASC_*` settings and run `python -m app.provision check`
+- [ ] Provision one test client and check install, update and removal on a real iPhone
+- [ ] Provision existing clients and switch Apple on
+
+## Rules
+
+- Never report a delivery that Google or Apple did not confirm.
+- Point the tunnel only at port 8001.
+- Tests never touch the live database.
+- Messages must relate to the pass. Google allowed 3 notifying messages per pass per 24 hours when checked on 2026-12-14. Re-check platform limits and terms in the official docs.
+- Ask the owner before changing the public domain, pushing to real people, creating anything permanent at Apple, or spending money.
+- Use plain hyphens in all copy, not long dashes.
+- Commit in small steps on a branch.
+
+## Progress log
+
+| Date | What changed | Next |
+|---|---|---|
+| 2026-12-22 | Prototype and handoff pushed | Section 0 |
