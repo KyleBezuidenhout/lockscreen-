@@ -175,7 +175,7 @@ docker exec wallet-slice-pg psql -U wallet -c "create database wallet_test"   # 
 .venv/bin/python -m pytest -q
 ```
 
-122 tests, against real Postgres, including:
+132 tests, against real Postgres, including:
 - the ledger, including 8 concurrent replays of one order (exactly one award)
 - `.pkpass` structure, plus the PKCS#7 signature checked with `openssl smime -verify` against a test CA
 - the full Apple web-service flow: register (2 devices), updated serials, push, fetch, 304, unregister

@@ -29,7 +29,7 @@ Working:
 - Device-aware install page and QR code, opt-out links, delivery history, points ledger.
 - Invite-only client accounts, separate data and Google class per client, admin page, business setup and design studio.
 - CSV import and a public join page per client (`/c/<code>`), off until the client turns it on.
-- 122 backend tests pass (platform calls are faked) and the front end builds.
+- 132 backend tests pass (platform calls are faked) and the front end builds.
 
 Not done or not proven:
 - No pass has been confirmed on a physical phone.
@@ -144,6 +144,16 @@ Waiting on the owner for the phone test? Continue with section 1.
 - [ ] Provision one test client and check install, update and removal on a real iPhone
 - [ ] Provision existing clients and switch Apple on
 
+## Hosting (Railway)
+
+Project `superwave-wallet`: one `wallet` service built from `Dockerfile`, one Postgres, one volume at `/data` for uploaded images. One replica only, because the push queue and rate limits live in memory.
+
+- Port 8000 is the studio and admin API. Port 8001 is what phones and Google reach. Give each its own domain and never point the pass domain at 8000.
+- Variables: `DATABASE_URL`, `APP_SECRET_KEY` (must stay the same for ever, pass links depend on it), `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_ISSUER_ID`, `GOOGLE_CLASS_SUFFIX`, `ADMIN_EMAIL`, `PUBLIC_BASE_URL`, `APP_BASE_URL`, `PORT=8001` (health check), `TRUST_REAL_IP=true`, `STORAGE_DIR=/data`.
+- Deploy committed code only: `git archive HEAD | tar -x -C <clean folder>`, then `railway up --service wallet` from that folder.
+- Move the data: `backend/scripts/copy_to_railway.sh <new id> <linked folder>`. It REPLACES what is on Railway, so never run it after the switch.
+- Going live: stop the local backend, run the copy, add both custom domains, change the DNS records as DNS only, set `APP_BASE_URL`, then stop the local tunnel.
+
 ## Rules
 
 - Never report a delivery that Google or Apple did not confirm.
@@ -161,3 +171,4 @@ Waiting on the owner for the phone test? Continue with section 1.
 | 2026-12-22 | Prototype and handoff pushed | Section 0 |
 | 2026-12-22 | Invite-only accounts, client separation, admin page, setup and Google design studio | Phone test, then CSV import, join pages and deal status |
 | 2026-12-22 | CSV import, join pages, pass link export, customer search | Phone test, hosting, then deal status |
+| 2026-12-22 | Hosted trial copy on Railway with backups; live traffic still on the owner's Mac | Phone test, then switch the domains |
