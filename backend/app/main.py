@@ -2,9 +2,10 @@
 
   admin_app  -> 127.0.0.1:8000  React UI API (login required, invite only)
   public_app -> 127.0.0.1:8001  what phones reach through the HTTPS tunnel: Apple web service,
-                                install page, pass downloads, Google logo
+                                install page, pass downloads, Google logo, and connected AI agents
 """
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,9 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from . import models  # noqa: F401 - register tables
+from .agents.server import Agents, attach
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import accounts, admin, apple_ws, customers, google_ws, public, studio, updates
+from .routers import accounts, admin, agents, apple_ws, customers, google_ws, public, studio, updates
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -91,6 +93,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(studio.router)
     app.include_router(customers.router)  # before admin: /members/links.csv vs /members/{id}
     app.include_router(updates.router)
+    app.include_router(agents.router)
     app.include_router(admin.router)
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)
@@ -112,11 +115,19 @@ def create_admin_app() -> FastAPI:
 
 
 def create_public_app() -> FastAPI:
-    app = FastAPI(title="Wallet slice public", on_startup=[init_db], docs_url=None, redoc_url=None,
-                  openapi_url=None)
+    served = Agents()
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        init_db()
+        async with served.running():
+            yield
+
+    app = FastAPI(title="Wallet slice public", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(public.router)
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
+    attach(app, served)
     return app
 
 

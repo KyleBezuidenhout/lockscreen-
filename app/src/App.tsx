@@ -4,6 +4,7 @@ import { api, ApiError, type Me } from './api'
 import { ErrorNote, errorText, Logo } from './ui'
 import { InvitePage, SignIn } from './pages/Access'
 import Admin from './pages/Admin'
+import Agents, { ConnectPage } from './pages/Agents'
 import Customers from './pages/Customers'
 import Passes from './pages/Passes'
 import Setup from './pages/Setup'
@@ -15,7 +16,7 @@ const useHash = () => {
   return hash.replace(/^#\/?/, '').split('/')
 }
 
-const tabs = [['studio', 'Design studio'], ['passes', 'Passes'], ['customers', 'Customers'], ['business', 'Business']] as const
+const tabs = [['studio', 'Design studio'], ['passes', 'Passes'], ['customers', 'Customers'], ['agents', 'Agents'], ['business', 'Business']] as const
 
 export default function App() {
   const [route, param] = useHash()
@@ -34,6 +35,8 @@ export default function App() {
   if (me === undefined) return <main className="center" aria-busy="true"><p className="muted">Loading...</p></main>
   if (me === null) return <SignIn onDone={load} />
 
+  if (route === 'connect' && param) return <ConnectPage key={param} id={param} email={me.email} />
+
   const signOut = async () => { try { await api.logout() } finally { location.hash = ''; setMe(null) } }
   const c = me.client
   const paused = c && c.status !== 'active' && !me.is_admin
@@ -51,6 +54,7 @@ export default function App() {
       : !c.onboarded ? <Setup key={c.id} first onSaved={async () => { location.hash = '#/studio'; await load() }} />
       : page === 'passes' ? <Passes key={c.id} />
       : page === 'customers' ? <Customers key={c.id} />
+      : page === 'agents' ? <Agents key={c.id} />
       : page === 'business' ? <Setup key={c.id} onSaved={load} />
       : <Studio key={c.id} admin={me.is_admin} onPublished={load} />}
   </>

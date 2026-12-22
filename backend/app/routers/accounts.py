@@ -6,9 +6,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import auth
+from ..agents.oauth import disconnect
 from ..auth import Me, admin_only, same_origin, signed_in
 from ..db import get_db
-from ..models import Invite, LoginSession, Member, PassTemplate, Store, User
+from ..models import AgentAccess, Invite, LoginSession, Member, PassTemplate, Store, User
 from ..tenancy import create_client, get_template
 
 router = APIRouter(prefix="/api", tags=["accounts"], dependencies=[Depends(same_origin)])
@@ -87,6 +88,7 @@ def accept_invite(body: AcceptIn, request: Request, response: Response, db: Sess
     i.accepted_at = auth.now()
     db.flush()
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    disconnect(db, AgentAccess.user_id == user.id)  # a new password ends everything the old one opened
     auth.start_session(db, user, response)
     return {"ok": True}
 

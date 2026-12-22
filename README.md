@@ -157,6 +157,16 @@ Waiting on the owner for the phone test? Continue with section 1.
 - Notifications go out only from the Update window (`services/updates.py`): publishing and point changes are silent. It counts `add_message_notify` events so a 4th notification in 24 hours is never requested, trims a pass to Google's 10 messages, and uses one code path for the preview and the send.
 - The details page keeps Google's own order. Overriding it could hide update messages.
 
+## Agents (MCP)
+
+Claude, ChatGPT or any MCP client can design passes at `PUBLIC_BASE_URL/mcp` (public server, port 8001). Code: `backend/app/agents`.
+
+- Connecting is OAuth with PKCE and automatic registration. The agent sends the person to `APP_BASE_URL/#/connect/...`, where they are signed in and approve it. `APP_BASE_URL` must open in that person's browser, so while it is localhost only this computer can approve.
+- One connection covers one client. It can always read and edit drafts. Publishing, and seeing customers and sending notifications, are separate switches on the Agents page, off by default and checked on every call.
+- Tools call the same functions as the studio. `send_update` needs the confirmation from `preview_update` for exactly the same update; it works once, for 15 minutes.
+- Pausing a client, resetting a password or pressing Disconnect ends access at once. Tokens are stored as hashes.
+- Off when `PUBLIC_BASE_URL` is not https.
+
 ## Hosting (Railway)
 
 Project `superwave-wallet`: one `wallet` service built from `Dockerfile`, one Postgres, one volume at `/data` for uploaded images. One replica only, because the push queue and rate limits live in memory.

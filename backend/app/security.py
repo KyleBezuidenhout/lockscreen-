@@ -87,3 +87,8 @@ def check_test_pass_token(token: str) -> tuple[int, int] | None:
         return None
     ids = int(parts[0]), int(parts[1])
     return ids if hmac.compare_digest(token.encode(), test_pass_token(*ids).encode()) else None
+
+
+def agent_confirmation(what: str) -> str:
+    """Proves an agent previewed exactly this update before asking to send it."""
+    return _hmac("agent-send", what)[:32]

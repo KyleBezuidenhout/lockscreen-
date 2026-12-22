@@ -38,7 +38,10 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
   const latest = useRef<Design | null>(null)
   const past = useRef<Design[]>([]), future = useRef<Design[]>([]), group = useRef({ key: '', time: 0 })
 
-  const adopt = (s: StudioData) => { latest.current = s.design; setData(s); setD(s.design) }
+  // What the server last told us, so a change made somewhere else (an agent, another tab) stands out.
+  const known = useRef(''), working = useRef(0)
+  const heard = (s: StudioData) => { known.current = JSON.stringify(s.design); working.current++; setData(s) }
+  const adopt = (s: StudioData) => { latest.current = s.design; heard(s); setD(s.design) }
   useEffect(() => { api.studio().then(adopt).catch((e) => setError(errorText(e))) }, [])
 
   /** Saves run one after another, so an older edit can never overwrite a newer one. */
@@ -47,7 +50,8 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     chain.current = chain.current.then(async (ok) => {
       const next = pending.current; if (!next) return ok
       pending.current = null; setSaving(true)
-      try { setData(await api.saveDraft(next)); setSaveError(''); return true } catch (e) { setSaveError(errorText(e)); return false } finally { setSaving(false) }
+      working.current++
+      try { heard(await api.saveDraft(next)); setSaveError(''); return true } catch (e) { setSaveError(errorText(e)); return false } finally { setSaving(false) }
     })
     return chain.current
   }
@@ -66,6 +70,21 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     const next = from.current.at(-1); if (!next || !latest.current) return
     from.current = from.current.slice(0, -1); to.current = [...to.current, latest.current]; group.current.key = ''; show(next)
   }, [])
+
+  const idle = !drag && !saving && !busy && !saveError
+  useEffect(() => {
+    if (!idle) return
+    const t = setInterval(async () => {
+      if (document.hidden || pending.current || !latest.current) return
+      const before = working.current
+      let s: StudioData; try { s = await api.studio() } catch { return }
+      // Anything the person did meanwhile wins.
+      if (pending.current || working.current !== before || JSON.stringify(s.design) === known.current) return
+      past.current = [...past.current.slice(-59), latest.current]; future.current = []; group.current.key = ''
+      adopt(s); setSelected((id) => (locate(s.design.layout, id) || id === 'code' ? id : 'pass'))
+    }, 3000)
+    return () => clearInterval(t)
+  }, [idle])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -109,7 +128,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
 
   /** Loads another design. What was on screen is kept on the Passes page, and Undo still works. */
   const open = async (load: () => Promise<StudioData>) => {
-    setError('')
+    setError(''); working.current++
     try { if (!await flush()) return; const before = latest.current!; adopt(await load()); past.current = [...past.current, before]; future.current = []; setSelected('pass') } catch (e) { setError(errorText(e)) }
   }
 
@@ -119,7 +138,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     setBusy('publish'); setError('')
     try { if (await flush()) { adopt(await api.publish()); await onPublished() } } catch (e) { setError(errorText(e)) } finally { setBusy('') }
   }
-  const discard = async () => { clearTimeout(timer.current); pending.current = null; setSaveError(''); past.current = [...past.current, d]; setSelected('pass'); try { await chain.current; adopt(await api.discardDraft()) } catch (e) { setError(errorText(e)) } }
+  const discard = async () => { working.current++; clearTimeout(timer.current); pending.current = null; setSaveError(''); past.current = [...past.current, d]; setSelected('pass'); try { await chain.current; adopt(await api.discardDraft()) } catch (e) { setError(errorText(e)) } }
   const test = async () => { setBusy('test'); setError(''); try { if (await flush()) setPhone(await api.testPass()) } catch (e) { setError(errorText(e)) } finally { setBusy('') } }
   const dirty = data.has_draft || !!pending.current || !!saveError
   const needsPublish = dirty || !data.published_at || (data.google.available && !data.google.live)

@@ -63,6 +63,9 @@ export type UpdateBody = { member_ids: number[]; change: { kind: 'none' | 'level
 export type SavedMessage = { id: number; name: string; title: string; message: string; link: UpdateLink | null }
 export type UpdateSetup = { published: boolean; title: string; brand: string; points_label: string; level_label: string; percent: boolean; levels: { name: string; points: number }[]; saved: SavedMessage[] }
 export type UpdatePlan = { people: { id: number; name: string; state: string; left: number; before: { points: number; level: string }; after: { points: number; level: string } }[]; counts: Record<string, number>; checks: { level: 'error' | 'warn'; message: string }[]; sample: { name: string; title: string; message: string; link: string } }
+export type May = { can_publish: boolean; can_notify: boolean }
+export type AgentRequest = { name: string; host: string; local: boolean; clients: { id: number; name: string }[]; open: number | null }
+export type Agents = { url: string | null; connections: (May & { id: number; name: string; host: string; created_at: string; last_used_at: string | null })[] }
 
 export const api = {
   me: () => call<Me>('GET', '/auth/me'),
@@ -104,6 +107,12 @@ export const api = {
   sendUpdate: (b: UpdateBody, key: string) => call<{ job_id: number }>('POST', '/updates', { ...b, key }),
   saveMessage: (b: { name: string; title: string; message: string; link: UpdateLink | null }) => call<SavedMessage[]>('POST', '/updates/saved', b),
   deleteMessage: (id: number) => call<SavedMessage[]>('DELETE', `/updates/saved/${id}`),
+  agentRequest: (id: string) => call<AgentRequest>('GET', `/agents/requests/${encodeURIComponent(id)}`),
+  approveAgent: (id: string, b: May & { store_id: number }) => call<{ redirect: string }>('POST', `/agents/requests/${encodeURIComponent(id)}/approve`, b),
+  denyAgent: (id: string) => call<{ redirect: string }>('POST', `/agents/requests/${encodeURIComponent(id)}/deny`),
+  agents: () => call<Agents>('GET', '/agents'),
+  changeAgent: (id: number, b: May) => call<Agents>('PUT', `/agents/${id}`, b),
+  removeAgent: (id: number) => call<Agents>('DELETE', `/agents/${id}`),
   pushJob: (id: number) => call<PushJob>('GET', `/push/${id}`),
 }
 

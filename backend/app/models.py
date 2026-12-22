@@ -323,3 +323,37 @@ class DeliveryEvent(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     data: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentClient(Base):
+    """An app that registered itself to connect (Claude, ChatGPT). Registering alone gives it nothing."""
+    __tablename__ = "agent_clients"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    info: Mapped[str] = mapped_column(Text)  # encrypted: it can hold the app's own secret
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentAccess(Base):
+    """One person let one app work on one client's passes. The switches are read on every call."""
+    __tablename__ = "agent_access"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    client_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(80))
+    host: Mapped[str] = mapped_column(String(200))
+    can_publish: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_notify: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_edit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentToken(Base):
+    """Only the hash is stored. A refresh gives a new pair, and the old refresh token soon stops working."""
+    __tablename__ = "agent_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    access_id: Mapped[int] = mapped_column(ForeignKey("agent_access.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # access | refresh
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
