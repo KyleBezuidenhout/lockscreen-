@@ -49,6 +49,8 @@ export type Design = {
 }
 export type Check = { level: 'error' | 'warn'; message: string; block: string }
 export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; checks: Check[]; website: string; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; google_check?: { confirmed: boolean; detail: string } | null; apple: { available: boolean } }
+export type PastPass = { id: number; version: number | null; newest: boolean; users: number; at: string; design: Design }
+export type Passes = { passes: PastPass[]; users: number; unknown: number }
 export type Template = { id: number; name: string; shared: boolean; mine: boolean; design: Design }
 export type Customer = { id: number; email: string; name: string; points_balance: number; tier: string; updates_suppressed: boolean; created_at: string; source: 'manual' | 'import' | 'join'; saved?: boolean }
 export type JoinPage = { open: boolean; published: boolean; url: string | null }
@@ -78,6 +80,9 @@ export const api = {
   publish: () => call<Studio>('POST', '/studio/publish'),
   upload: (kind: 'logo' | 'wide' | 'image', file: File) => { const f = new FormData(); f.append('file', file); return call<{ name: string }>('POST', `/studio/assets/${kind}`, f) },
   testPass: () => call<{ url: string; qr: string }>('POST', '/studio/test-pass'),
+  passes: () => call<Passes>('GET', '/studio/passes'),
+  usePass: (id: number) => call<Studio>('POST', `/studio/passes/${id}/use`),
+  keepDraft: () => call('POST', '/studio/passes/keep'),
   templates: () => call<Template[]>('GET', '/studio/templates'),
   saveTemplate: (b: { name: string; design: Design; shared: boolean; replace: boolean }) => call<Template[]>('POST', '/studio/templates', b),
   deleteTemplate: (id: number) => call<Template[]>('DELETE', `/studio/templates/${id}`),

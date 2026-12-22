@@ -48,6 +48,11 @@ MIGRATIONS = (
     "ALTER TABLE pass_templates ADD COLUMN IF NOT EXISTS google_error TEXT",
     "UPDATE pass_templates SET published_at = updated_at WHERE published_at IS NULL "
     "AND google_class_synced_version IS NOT NULL",
+    "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS design_version INTEGER",
+    # Passes confirmed since the last publish are on it. Older ones stay unknown until they next update.
+    "UPDATE wallet_passes w SET design_version = t.version FROM members m, pass_templates t "
+    "WHERE w.design_version IS NULL AND w.platform = 'google' AND m.id = w.member_id AND t.store_id = m.store_id "
+    "AND t.google_class_synced_version = t.version AND w.confirmed_at >= t.published_at",
     "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",
     "ALTER TABLE push_jobs ADD COLUMN IF NOT EXISTS silent BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE delivery_events ADD COLUMN IF NOT EXISTS store_id INTEGER REFERENCES stores(id)",

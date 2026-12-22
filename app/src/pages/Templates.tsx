@@ -5,7 +5,7 @@ import { STARTERS } from '../design'
 import PassPreview from '../PassPreview'
 import { Dialog, ErrorNote, errorText, Tag } from '../ui'
 
-const Thumb = ({ design }: { design: Design }) => <div className="thumb" aria-hidden="true"><div><PassPreview design={design} /></div></div>
+export const Thumb = ({ design }: { design: Design }) => <div className="thumb" aria-hidden="true"><div><PassPreview design={design} /></div></div>
 
 /** Saves whatever is on screen, so it asks the studio to finish saving first. */
 export function SaveTemplate({ design, admin, onClose, onSaved }: { design: Design; admin: boolean; onClose: () => void; onSaved: (t: Template[]) => void }) {

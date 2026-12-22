@@ -5,6 +5,7 @@ import { ErrorNote, errorText, Logo } from './ui'
 import { InvitePage, SignIn } from './pages/Access'
 import Admin from './pages/Admin'
 import Customers from './pages/Customers'
+import Passes from './pages/Passes'
 import Setup from './pages/Setup'
 import Studio from './pages/Studio'
 
@@ -14,7 +15,7 @@ const useHash = () => {
   return hash.replace(/^#\/?/, '').split('/')
 }
 
-const tabs = [['studio', 'Design studio'], ['customers', 'Customers'], ['business', 'Business']] as const
+const tabs = [['studio', 'Design studio'], ['passes', 'Passes'], ['customers', 'Customers'], ['business', 'Business']] as const
 
 export default function App() {
   const [route, param] = useHash()
@@ -48,6 +49,7 @@ export default function App() {
     {paused ? <main className="center"><h1>Your account is paused</h1><p className="muted">Passes your customers already saved still work. Contact Superwave to switch it back on.</p></main>
       : !c ? <Admin onOpen={(next) => { location.hash = '#/studio'; setMe(next) }} />
       : !c.onboarded ? <Setup key={c.id} first onSaved={async () => { location.hash = '#/studio'; await load() }} />
+      : page === 'passes' ? <Passes key={c.id} />
       : page === 'customers' ? <Customers key={c.id} />
       : page === 'business' ? <Setup key={c.id} onSaved={load} />
       : <Studio key={c.id} admin={me.is_admin} onPublished={load} />}

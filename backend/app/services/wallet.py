@@ -221,6 +221,7 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
     out["updated"] = True
     previous = p.confirmed_balance
     p.confirmed_balance = view.balance
+    p.design_version = view.template_version
     p.confirmed_at = datetime.now(timezone.utc)
     if "hasUsers" in res.data:
         p.google_has_users = bool(res.data["hasUsers"])

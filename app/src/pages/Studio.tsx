@@ -107,6 +107,12 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     setError(''); change((x) => ({ layout: place(x.layout, block, s) })); setSelected(block.id)
   }
 
+  /** Loads another design. What was on screen is kept on the Passes page, and Undo still works. */
+  const open = async (load: () => Promise<StudioData>) => {
+    setError('')
+    try { if (!await flush()) return; const before = latest.current!; adopt(await load()); past.current = [...past.current, before]; future.current = []; setSelected('pass') } catch (e) { setError(errorText(e)) }
+  }
+
   const problems = useMemo(() => new Set(data?.checks.filter((c) => c.level === 'error').map((c) => c.block)), [data])
   if (!d || !data) return <main className="center"><ErrorNote>{error}</ErrorNote></main>
   const publish = async () => {
@@ -124,8 +130,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     <section className="palette" aria-label="Blocks and templates">
       <div className="choice"><button type="button" aria-pressed={tab === 'blocks'} onClick={() => setTab('blocks')}>Blocks</button><button type="button" aria-pressed={tab === 'templates'} onClick={() => setTab('templates')}>Templates</button></div>
       {tab === 'blocks' ? <>{PALETTE.map((g) => <div key={g.group} className="stack-s"><h3>{g.group}</h3><div className="blocks">{g.items.map((i) => { const Icon = ICONS[i.key]; return <button type="button" key={i.key} onPointerDown={(e) => grab(e, i.make(), i.name)} onClick={() => add(i.make(), i.to)}><Icon size={18} />{i.name}</button> })}</div></div>)}<small>Drag a block onto the pass, or click to add it.</small></>
-        : <Templates design={d} admin={admin} list={templates} setList={setTemplates} onError={setError} onStart={(next) => { change(next); setSelected('pass') }}
-            onUse={async (use) => { setError(''); try { await flush(); const before = latest.current!; adopt(await use()); past.current = [...past.current, before]; future.current = []; setSelected('pass') } catch (e) { setError(errorText(e)) } }} />}
+        : <Templates design={d} admin={admin} list={templates} setList={setTemplates} onError={setError} onUse={open} onStart={async (next) => { setError(''); try { if (await flush()) { await api.keepDraft(); change(next); setSelected('pass') } } catch (e) { setError(errorText(e)) } }} />}
     </section>
 
     <section className="stage" aria-label="Your pass">

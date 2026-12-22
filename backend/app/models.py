@@ -208,6 +208,16 @@ class SavedDesign(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class PastDesign(Base):
+    """Every pass ever published, plus drafts that were set aside, so nothing is lost by moving on."""
+    __tablename__ = "past_designs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    version: Mapped[int | None] = mapped_column(Integer)  # null = a draft that was never published
+    design: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WalletPass(Base):
     __tablename__ = "wallet_passes"
     __table_args__ = (UniqueConstraint("member_id", "platform"),)
@@ -221,6 +231,8 @@ class WalletPass(Base):
     confirmed_balance: Mapped[int | None] = mapped_column(Integer)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     google_has_users: Mapped[bool | None] = mapped_column(Boolean)
+    # The published design version this customer's pass was last confirmed on.
+    design_version: Mapped[int | None] = mapped_column(Integer)
     # Set from a Google `del` callback; cleared by a later `save`. Apple removal needs no column:
     # it is the absence of AppleRegistration rows.
     google_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

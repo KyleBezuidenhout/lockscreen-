@@ -3,6 +3,7 @@
 Edits are saved to a draft. Publishing copies the draft into the live design, creates or updates the
 client's own Google class, and quietly refreshes passes that are already saved.
 """
+from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -17,12 +18,12 @@ from sqlalchemy.orm import Session
 from ..auth import Me, ready_workspace, signed_in, workspace
 from ..config import get_settings
 from ..db import get_db
-from ..models import Member, PassTemplate, SavedDesign, Store, WalletPass
+from ..models import Member, PassTemplate, PastDesign, SavedDesign, Store, WalletPass
 from ..security import test_pass_token
 from ..services import assets, push
 from ..services.design import Design, review
 from ..services.pass_view import live_design
-from ..services.wallet import google_holds, send_test_pass, sync_class
+from ..services.wallet import google_holds, saved_member_ids, send_test_pass, sync_class
 from ..tenancy import get_template
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -100,6 +101,34 @@ def _keep_draft(t: PassTemplate, d: Design) -> None:
     t.draft = None if t.published_at and d == live_design(t) else d.model_dump(mode="json")
 
 
+MAX_OLD_DRAFTS = 30
+
+
+def _remember(db: Session, t: PassTemplate, d: Design, version: int | None, when: datetime | None = None) -> None:
+    """Add to My passes, unless this exact version or draft is already there."""
+    design = d.model_dump(mode="json")
+    mine = select(PastDesign).where(PastDesign.store_id == t.store_id).order_by(PastDesign.id.desc())
+    if version is not None:
+        if db.scalar(mine.where(PastDesign.version == version).limit(1)):
+            return
+    else:
+        drafts = list(db.scalars(mine.where(PastDesign.version.is_(None))))
+        for old in drafts:
+            if old.design == design:
+                old.created_at = datetime.now(timezone.utc)
+                return
+        for old in drafts[MAX_OLD_DRAFTS - 1:]:
+            db.delete(old)
+    db.add(PastDesign(store_id=t.store_id, version=version, design=design,
+                      created_at=when or datetime.now(timezone.utc)))
+
+
+def _set_aside(db: Session, t: PassTemplate) -> None:
+    """Called whenever something else is about to replace the draft."""
+    if t.draft:
+        _remember(db, t, Design.model_validate(t.draft), None)
+
+
 def _ready(d: Design) -> None:
     problem = next((c for c in review(d) if c["level"] == "error"), None)
     if problem:
@@ -123,7 +152,9 @@ def save_draft(body: Design, store: Store = Depends(workspace), db: Session = De
 
 @router.delete("/studio/draft")
 def discard_draft(store: Store = Depends(workspace), db: Session = Depends(get_db)):
-    get_template(db, store.id).draft = None
+    t = get_template(db, store.id)
+    _set_aside(db, t)
+    t.draft = None
     db.commit()
     return studio_dict(db, store)
 
@@ -137,6 +168,8 @@ def publish(store: Store = Depends(ready_workspace), db: Session = Depends(get_d
     _ready(d)
     if t.draft is not None or t.published_at is None:
         _check_assets(store, t, d)
+        if t.published_at is not None:  # published before this list existed
+            _remember(db, t, live_design(t), t.version, t.published_at)
         for k, v in d.model_dump(mode="json").items():
             setattr(t, k, v)
         # The Apple renderer still reads these.
@@ -148,6 +181,7 @@ def publish(store: Store = Depends(ready_workspace), db: Session = Depends(get_d
         t.draft = None
         t.version += 1
         t.updated_at = t.published_at = datetime.now(timezone.utc)
+        _remember(db, t, d, t.version)
     db.commit()
     check = None
     if get_settings().google_configured and not sync_class(db, t):
@@ -200,6 +234,49 @@ def test_pass(me: Me = Depends(signed_in), store: Store = Depends(ready_workspac
         raise HTTPException(502, f"Google did not accept this design: {error}")
     url = f"{base}/t/{test_pass_token(store.id, me.user.id)}"
     return {"url": url, "qr": segno.make(url, error="m").svg_inline(scale=6, border=2)}
+
+
+# ---------------------------------------------------------------- my passes
+@router.get("/studio/passes")
+def list_passes(store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """One example of every version, newest first, with how many people have it saved right now, then
+    drafts that were set aside. Any published change, even one letter, is its own version."""
+    t = get_template(db, store.id)
+    saved = saved_member_ids(db, store.id)
+    on = Counter(db.scalars(select(WalletPass.design_version).join(Member).where(
+        Member.store_id == store.id, WalletPass.platform == "google", WalletPass.member_id.in_(saved))))
+    rows = db.scalars(select(PastDesign).where(PastDesign.store_id == store.id)
+                      .order_by(PastDesign.created_at.desc(), PastDesign.id.desc()))
+    out = [{"id": p.id, "version": p.version, "newest": False, "users": on[p.version] if p.version else 0,
+            "at": _iso(p.created_at), "design": Design.model_validate(p.design).model_dump(mode="json")}
+           for p in rows if p.version is None or t.published_at is None or p.version != t.version]
+    if t.published_at is not None:
+        out.insert(0, {"id": 0, "version": t.version, "newest": True, "users": on[t.version],
+                       "at": _iso(t.published_at), "design": live_design(t).model_dump(mode="json")})
+    total = sum(on.values())
+    return {"passes": out, "users": total, "unknown": total - sum(p["users"] for p in out)}
+
+
+@router.post("/studio/passes/keep")
+def keep_draft(store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """Before starting over in the studio, so the current draft can be found again."""
+    _set_aside(db, get_template(db, store.id))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/studio/passes/{pass_id}/use")
+def use_pass(pass_id: int, store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """Open an old pass as the draft. Customers see nothing until it is published. 0 is the live one."""
+    t = get_template(db, store.id)
+    p = db.get(PastDesign, pass_id) if pass_id else None
+    if pass_id and (p is None or p.store_id != store.id):
+        raise HTTPException(404, "Unknown pass")
+    d = Design.model_validate(p.design) if p else live_design(t)
+    _set_aside(db, t)
+    _keep_draft(t, d)
+    db.commit()
+    return studio_dict(db, store)
 
 
 # ---------------------------------------------------------------- saved templates
@@ -289,6 +366,7 @@ def use_template(template_id: int, store: Store = Depends(workspace), db: Sessio
             setattr(d.layout, f, getattr(now.layout, f))
         for i in d.layout.image_blocks():
             i.asset = assets.clone(store.id, i.asset)
+    _set_aside(db, t)
     _keep_draft(t, d)
     db.commit()
     return studio_dict(db, store)

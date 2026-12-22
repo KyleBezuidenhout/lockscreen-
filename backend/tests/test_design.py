@@ -12,7 +12,7 @@ from PIL import Image
 
 from app.db import SessionLocal
 from app.main import public_app
-from app.models import PassTemplate
+from app.models import PassTemplate, PastDesign, WalletPass
 from app.services import assets
 from app.services.design import Design, LinkBlock, legacy_layout, link_uri, review
 from tests.conftest import FakeResp
@@ -291,3 +291,84 @@ def test_shared_templates_lend_the_look_but_not_the_brand(client, make_client):
     copy = got["layout"]["banner"]["asset"]
     assert copy != img and b.get(f"/api/studio/assets/{copy}").status_code == 200
     assert not [x for x in review(Design.model_validate(got)) if x["level"] == "error"]
+
+
+# ---------------------------------------------------------------- my passes
+def test_old_passes_and_set_aside_drafts_can_always_be_reopened(make_client, google_env):
+    c, other = make_client(EMAIL, "Acme"), make_client("b@bolt.example.com", "Bolt")
+
+    def passes():
+        return [(p["version"], p["newest"], p["design"]["background_color"])
+                for p in c.get("/api/studio/passes").json()["passes"]]
+
+    assert passes() == []
+    for color in ("#111111", "#222222"):
+        put(c, {}, background_color=color)
+        c.post("/api/studio/publish")
+    v = c.get("/api/studio").json()["version"]
+    assert passes() == [(v, True, "#222222"), (v - 1, False, "#111111")]
+    put(c, {}, background_color="#333333")  # an unfinished draft
+    old = c.get("/api/studio/passes").json()["passes"][1]["id"]
+    s = c.post(f"/api/studio/passes/{old}/use").json()
+    assert s["design"]["background_color"] == "#111111" and s["has_draft"]
+    assert (None, False, "#333333") in passes()  # the draft it replaced was kept
+    assert other.post(f"/api/studio/passes/{old}/use").status_code == 404
+    assert other.get("/api/studio/passes").json()["passes"] == []
+    c.post("/api/studio/publish")
+    assert passes()[0] == (v + 1, True, "#111111") and (v, False, "#222222") in passes()
+    assert c.post("/api/studio/passes/0/use").json()["has_draft"] is False
+    n = len(passes())
+    for _ in range(2):  # keeping the same draft twice lists it once
+        put(c, {}, background_color="#444444")
+        c.delete("/api/studio/draft")
+    assert len(passes()) == n + 1
+
+
+def test_the_pass_published_before_the_list_existed_is_kept(make_client, google_env):
+    c = make_client(EMAIL, "Acme")
+    c.post("/api/studio/publish")
+    with SessionLocal() as db:
+        db.query(PastDesign).delete()
+        db.commit()
+    was = c.get("/api/studio").json()["design"]["background_color"]
+    put(c, {}, background_color="#555555")
+    c.post("/api/studio/publish")
+    assert [p["design"]["background_color"] for p in c.get("/api/studio/passes").json()["passes"]] == ["#555555", was]
+
+
+def test_each_version_shows_how_many_people_have_it(make_client, google_env):
+    c, fake = make_client(EMAIL, "Acme"), google_env["fake"]
+    c.post("/api/studio/publish")
+    v = c.get("/api/studio").json()["version"]
+    ids = [c.post("/api/members", json={"email": f"p{i}@x.co"}).json()["id"] for i in range(3)]
+    for i in ids:
+        c.post(f"/api/members/{i}/google/save-link")
+
+    def saved(member, on=True):
+        with SessionLocal() as db:
+            db.query(WalletPass).filter_by(member_id=member).one().google_has_users = on
+            db.commit()
+
+    def people():
+        got = c.get("/api/studio/passes").json()
+        return {p["version"]: p["users"] for p in got["passes"]}, got["users"], got["unknown"]
+
+    assert people() == ({v: 0}, 0, 0)  # made, but nobody has saved it yet
+    for key in [k for k in fake.store if k.startswith("loyaltyObject/")][:2]:
+        fake.store[key]["hasUsers"] = True
+    saved(ids[0]), saved(ids[1])
+    assert people() == ({v: 2}, 2, 0)
+
+    # One letter changes, and Google refuses to update anyone's pass: they are still on the old version.
+    d = c.get("/api/studio").json()["design"]
+    c.put("/api/studio/draft", json=d | {"program_name": d["program_name"] + "s"})
+    fake.fail[("PATCH", "loyaltyObject")] = FakeResp(500, {"error": {"message": "down"}})
+    c.post("/api/studio/publish")
+    assert people() == ({v + 1: 0, v: 2}, 2, 0)
+    fake.fail.clear()
+    c.post("/api/push", json={"member_ids": [ids[0]], "message": "hi"})
+    assert people() == ({v + 1: 1, v: 1}, 2, 0)
+    with SessionLocal() as db:
+        db.query(WalletPass).filter_by(member_id=ids[1]).one().design_version = None
+        db.commit()
+    assert people() == ({v + 1: 1, v: 0}, 2, 1)
