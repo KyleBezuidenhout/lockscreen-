@@ -31,13 +31,15 @@ export const PALETTE: { group: string; items: { key: string; name: string; make:
 export const KIND_NAME: Record<string, string> = { text: 'Text', name: 'Customer name', points: 'Points', level: 'Level', to_next: 'Points to next level', since: 'Member since', member_id: 'Member ID', image: 'Image', link: 'Link' }
 
 // ---------------------------------------------------------------- sample customer
-export const SAMPLE = { name: 'Jordan Lee', points: 1240, id: '8f3a21c7' }
+export const SAMPLE = { name: 'Jordan Lee', id: '8f3a21c7' }
 const levelsUp = (d: Design) => Object.entries(d.tier_thresholds).sort((a, b) => a[1] - b[1])
+/** On the way to the top level, so a 0 to 100 scale previews as 80 and not 1,240. Same as sample_points in design.py. */
+export const samplePoints = (d: Design) => { const top = Math.max(...Object.values(d.tier_thresholds)); return top > 0 && top < 1240 ? Math.floor(top * 0.8) : 1240 }
 const facts = (d: Design): Record<string, string> => {
-  const next = levelsUp(d).find(([, min]) => min > SAMPLE.points)
+  const points = samplePoints(d), next = levelsUp(d).find(([, min]) => min > points)
   return {
-    name: SAMPLE.name, first_name: SAMPLE.name.split(' ')[0], points: SAMPLE.points.toLocaleString('en-US'), member_id: SAMPLE.id, since: String(new Date().getFullYear()),
-    level: levelsUp(d).filter(([, min]) => SAMPLE.points >= min).at(-1)?.[0] ?? '', to_next: next ? (next[1] - SAMPLE.points).toLocaleString('en-US') : 'Top level',
+    name: SAMPLE.name, first_name: SAMPLE.name.split(' ')[0], points: points.toLocaleString('en-US'), member_id: SAMPLE.id, since: String(new Date().getFullYear()),
+    level: levelsUp(d).filter(([, min]) => points >= min).at(-1)?.[0] ?? '', to_next: next ? (next[1] - points).toLocaleString('en-US') : 'Top level',
   }
 }
 export const TAGS = [['name', 'Name'], ['first_name', 'First name'], ['points', 'Points'], ['level', 'Level'], ['to_next', 'To next level'], ['member_id', 'Member ID']] as const

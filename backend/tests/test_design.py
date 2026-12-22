@@ -14,7 +14,7 @@ from app.db import SessionLocal
 from app.main import public_app
 from app.models import PassTemplate, PastDesign, WalletPass
 from app.services import assets
-from app.services.design import Design, LinkBlock, legacy_layout, link_uri, review
+from app.services.design import Design, LinkBlock, legacy_layout, link_uri, review, sample_points
 from tests.conftest import FakeResp
 from tests.test_clients import ISSUER, png, suffix
 
@@ -372,3 +372,9 @@ def test_each_version_shows_how_many_people_have_it(make_client, google_env):
         db.query(WalletPass).filter_by(member_id=ids[1]).one().design_version = None
         db.commit()
     assert people() == ({v + 1: 1, v: 0}, 2, 1)
+
+
+def test_sample_points_suit_the_levels():
+    assert sample_points({"Bronze": 0, "Silver": 500, "Gold": 1500}) == 1240
+    assert sample_points({"Setting up": 0, "Live": 100}) == 80
+    assert sample_points({"Member": 0}) == 1240

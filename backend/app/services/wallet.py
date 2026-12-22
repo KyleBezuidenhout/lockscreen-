@@ -10,7 +10,7 @@ from ..models import AppleDevice, AppleRegistration, Member, PassTemplate, Store
 from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
 from . import events, images
-from .design import Design
+from .design import Design, sample_points
 from .google_wallet import GoogleResult, GoogleWalletClient, missing_from
 from .pass_view import PassView, build_pass_view, facts_for, live_design
 
@@ -152,7 +152,7 @@ def send_test_pass(db: Session, t: PassTemplate, d: Design, user_id: int, name: 
     """Put a design on the designer's own phone without touching customers. It has its own Google
     class, because everyone holding a pass sees changes to the class it belongs to."""
     client, serial = google_client(), test_serial(t, user_id)
-    lifetime = 1240
+    lifetime = sample_points(d.tier_thresholds)
     view = design_view(db, t, d, serial=serial, suffix=f"{t.google_class_suffix}-test", points=lifetime,
                        facts=facts_for(serial[-8:], name, lifetime, lifetime, d.tier_thresholds,
                                        datetime.now(timezone.utc).year))

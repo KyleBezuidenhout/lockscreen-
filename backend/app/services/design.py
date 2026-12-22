@@ -180,6 +180,12 @@ def shown(block: Block, d, facts: dict) -> tuple[str, str]:
     return label, fill(block.value, facts) if block.type == "text" else str(facts.get(FACTS[block.type], ""))
 
 
+def sample_points(thresholds: dict) -> int:
+    """Points for a test pass: on the way to the top level, so a 0 to 100 scale shows 80, not 1,240."""
+    top = max(thresholds.values(), default=0)
+    return top * 4 // 5 if 0 < top < 1240 else 1240
+
+
 def to_next(lifetime: int, thresholds: dict) -> str:
     ahead = [v for v in thresholds.values() if v > lifetime]
     return f"{min(ahead) - lifetime:,}" if ahead else "Top level"

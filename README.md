@@ -29,7 +29,7 @@ Working:
 - Device-aware install page and QR code, opt-out links, delivery history, points ledger.
 - Invite-only client accounts, separate data and Google class per client, admin page, business setup and design studio.
 - CSV import and a public join page per client (`/c/<code>`), off until the client turns it on.
-- 156 backend tests pass (platform calls are faked) and the front end builds.
+- 157 backend tests pass (platform calls are faked) and the front end builds.
 
 Not done or not proven:
 - No pass has been confirmed on a physical phone.
