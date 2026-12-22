@@ -63,3 +63,38 @@ def test_a_forged_address_is_ignored_when_not_behind_a_proxy(anon):
     codes = [anon.post("/api/auth/login", json={"email": f"a{i}@x.co", "password": "wrong-password"},
                        headers={"X-Real-IP": f"3.3.3.{i}"}).status_code for i in range(51)]
     assert codes[-1] == 429
+
+
+def _pack(sql):
+    import base64
+    import gzip
+    return base64.b64encode(gzip.compress(sql.encode())).decode()
+
+
+def test_a_copy_loads_once_and_a_broken_one_changes_nothing(client, monkeypatch):
+    from sqlalchemy import text
+
+    from app import load_copy
+    from app.db import engine
+
+    def count(table):
+        with engine.connect() as c:
+            return c.execute(text(f"select count(*) from {table}")).scalar()
+
+    try:
+        assert load_copy.run() is False  # nothing set: nothing happens
+        monkeypatch.setenv("LOAD_COPY_ID", "bad")
+        monkeypatch.setenv("LOAD_COPY_SQL", _pack("CREATE TABLE public.t (a int); INSERT INTO nope VALUES (1);"))
+        with pytest.raises(Exception):
+            load_copy.run()
+        assert count("stores") == 1
+        monkeypatch.setenv("LOAD_COPY_ID", "good")
+        monkeypatch.setenv("LOAD_COPY_SQL", _pack("\\restrict x\nCREATE TABLE public.t (a int);\nINSERT INTO public.t VALUES (7);\n"))
+        assert load_copy.run() is True and count("public.t") == 1
+        with engine.begin() as c:
+            c.execute(text("insert into public.t values (8)"))
+        assert load_copy.run() is False and count("public.t") == 2
+    finally:
+        with engine.begin() as c:
+            c.execute(text("drop schema if exists load_copy cascade; drop schema public cascade; create schema public"))
+        engine.dispose()

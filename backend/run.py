@@ -9,6 +9,7 @@ import os
 
 import uvicorn
 
+from app import load_copy
 from app.main import admin_app, public_app
 
 
@@ -24,4 +25,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    load_copy.run()
     asyncio.run(main())
