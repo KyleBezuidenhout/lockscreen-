@@ -1,0 +1,14 @@
+# Local dev Postgres only.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: wallet
+      POSTGRES_DB: wallet
+    ports:
+      - "127.0.0.1:55441:5432"
+    volumes:
+      - wallet_pg:/var/lib/postgresql/data
+volumes:
+  wallet_pg:

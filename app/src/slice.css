@@ -1,0 +1,32 @@
+/* Minimal styles for the internal wallet test slice (the prototype's own stylesheet is not in the repo). */
+.slice { text-align: left; font-size: 15px; display: grid; gap: 16px; padding: 16px; }
+.slice h2 { font-size: 18px; margin: 0 0 6px; color: var(--text-h); }
+.slice h3 { font-size: 15px; margin: 12px 0 6px; color: var(--text-h); }
+.slice .card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--bg); }
+.slice label { display: grid; gap: 4px; font-size: 13px; margin-bottom: 10px; }
+.slice input, .slice select, .slice textarea { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-h); }
+.slice input[type=color] { padding: 2px; height: 36px; width: 64px; }
+.slice .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.slice .row > label { flex: 1 1 160px; }
+.slice .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .slice .grid2 { grid-template-columns: 1fr; } }
+.slice button.button, .slice a.button { text-decoration: none; display: inline-block; cursor: pointer; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--text-h); color: var(--bg); font: inherit; font-weight: 600; }
+.slice .button.secondary { background: transparent; color: var(--text-h); }
+.slice button.button:disabled { opacity: .5; cursor: default; }
+.slice .badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border); }
+.slice .badge i { display: none; }
+.slice .badge.green { background: #e3f6e8; color: #1d6b34; border-color: #b8e3c4; }
+.slice .badge.red { background: #fde7e7; color: #8f1f1f; border-color: #f3bcbc; }
+.slice .badge.orange { background: #fff1e0; color: #8a4a06; border-color: #f2d1a5; }
+.slice table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.slice th, .slice td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.slice tr.selected td { background: var(--accent-bg); }
+.slice tbody tr { cursor: pointer; }
+.slice .muted { color: var(--text); font-size: 12px; }
+.slice .error { color: #b42318; font-size: 13px; }
+.slice .ok { color: #1d6b34; font-size: 13px; }
+.slice .preview-card { border-radius: 14px; padding: 16px; min-height: 170px; display: grid; gap: 8px; }
+.slice .preview-card .big { font-size: 34px; font-weight: 700; }
+.slice .qr { width: 180px; height: 180px; background: #fff; border-radius: 8px; }
+.slice code { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.slice .events { max-height: 360px; overflow: auto; }

@@ -1,0 +1,15 @@
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.10
+pydantic-settings==2.16.4
+cryptography==51.0.1
+httpx[http2]==0.29.0
+PyJWT==2.15.1
+google-auth==2.63.5
+requests==2.34.2
+pillow==13.0.0
+python-multipart==0.0.34
+segno==1.6.6
+pytest==9.2.0
+email-validator==2.4.0

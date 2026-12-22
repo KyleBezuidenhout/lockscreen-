@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+!.env.example
+# Wallet secrets: never commit
+secrets/
+*.p12
+*.pem
+*.p8
+*.key
+*.cer
+*-service-account*.json
+service-account*.json
+# Local disk asset storage
+storage/
+vault/
