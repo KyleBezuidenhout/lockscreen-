@@ -28,7 +28,8 @@ Working:
 - Google Wallet: create a class, issue a pass, build a save link, update and notify. Google's live API shows the existing class as `approved`.
 - Device-aware install page and QR code, opt-out links, delivery history, points ledger.
 - Invite-only client accounts, separate data and Google class per client, admin page, business setup and design studio.
-- 98 backend tests pass (platform calls are faked) and the front end builds.
+- CSV import and a public join page per client (`/c/<code>`), off until the client turns it on.
+- 122 backend tests pass (platform calls are faked) and the front end builds.
 
 Not done or not proven:
 - No pass has been confirmed on a physical phone.
@@ -56,6 +57,7 @@ Public API 127.0.0.1:8001   install pages, platform callbacks <- HTTPS tunnel <-
 |---|---|
 | Login, invites, access rules | `backend/app/auth.py`, `backend/app/routers/accounts.py`, `backend/app/admin_link.py` |
 | Clients | `backend/app/tenancy.py` |
+| CSV import, join page, pass link export | `backend/app/services/customers.py`, `backend/app/routers/customers.py`, `backend/app/routers/public.py`, `app/src/pages/AddMany.tsx` |
 | Business setup and design studio | `backend/app/routers/studio.py`, `app/src/pages/Studio.tsx`, `app/src/PassPreview.tsx` |
 | Data model | `backend/app/models.py` |
 | Shared pass definition for both platforms | `backend/app/services/pass_view.py` |
@@ -120,7 +122,8 @@ Waiting on the owner for the phone test? Continue with section 1.
 - [x] Design a new UI and remove or hide the demo pages
 - [x] Onboarding: business details, consent, logo, colors, live pass preview
 - [x] Create the client's Google class automatically and finish with a test pass QR code
-- [ ] Add customers one at a time, by CSV, or through a public join page per client
+- [x] Add customers one at a time, by CSV, or through a public join page per client, and export everyone's pass link
+- [ ] Email verification on the join page. Until then, an email that already has a pass is refused there
 - [x] Pass designer with drafts and publish, push and delivery history
 - [ ] Status updates (section 5)
 
@@ -157,3 +160,4 @@ Waiting on the owner for the phone test? Continue with section 1.
 |---|---|---|
 | 2026-12-22 | Prototype and handoff pushed | Section 0 |
 | 2026-12-22 | Invite-only accounts, client separation, admin page, setup and Google design studio | Phone test, then CSV import, join pages and deal status |
+| 2026-12-22 | CSV import, join pages, pass link export, customer search | Phone test, hosting, then deal status |

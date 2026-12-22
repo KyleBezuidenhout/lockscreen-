@@ -14,7 +14,7 @@ from sqlalchemy import text
 from . import models  # noqa: F401 - register tables
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import accounts, admin, apple_ws, google_ws, public, studio
+from .routers import accounts, admin, apple_ws, customers, google_ws, public, studio
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -53,6 +53,10 @@ MIGRATIONS = (
     "WHERE e.store_id IS NULL AND e.member_id = m.id",
     "UPDATE push_jobs j SET store_id = e.store_id FROM delivery_events e "
     "WHERE j.store_id IS NULL AND e.job_id = j.id AND e.store_id IS NOT NULL",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS join_code VARCHAR(60) UNIQUE",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS join_open BOOLEAN NOT NULL DEFAULT false",
+    "ALTER TABLE members ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'",
+    "ALTER TABLE members ADD COLUMN IF NOT EXISTS consented_at TIMESTAMPTZ",
 )
 
 
@@ -71,6 +75,7 @@ def create_admin_app() -> FastAPI:
                        allow_headers=["*"], allow_credentials=True)
     app.include_router(accounts.router)
     app.include_router(studio.router)
+    app.include_router(customers.router)  # before admin: /members/links.csv vs /members/{id}
     app.include_router(admin.router)
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)

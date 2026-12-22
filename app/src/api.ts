@@ -39,7 +39,9 @@ export type Design = {
   logo_asset: string | null; icon_asset: string | null; hero_asset: string | null
 }
 export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; apple: { available: boolean } }
-export type Customer = { id: number; email: string; name: string; points_balance: number; tier: string; updates_suppressed: boolean; created_at: string }
+export type Customer = { id: number; email: string; name: string; points_balance: number; tier: string; updates_suppressed: boolean; created_at: string; source: 'manual' | 'import' | 'join'; saved?: boolean }
+export type JoinPage = { open: boolean; published: boolean; url: string | null }
+export type ImportReport = { added: number; new: number; already: number; repeated: number; invalid: number; problems: { line: number; reason: string }[]; ignored_columns: string[]; sample: { email: string; first_name: string; last_name: string }[] }
 export type WalletEvent = { id: number; platform: string; action: string; outcome: 'confirmed' | 'failed' | 'skipped' | 'info'; detail: string; created_at: string }
 export type CustomerDetail = Customer & { passes: { google?: { google_has_users: boolean | null; google_removed_at: string | null } }; events: WalletEvent[]; install: { join_url: string | null; qr_svg: string | null } }
 export type PushJob = { id: number; status: 'queued' | 'running' | 'done' | 'error'; events: WalletEvent[] }
@@ -68,6 +70,9 @@ export const api = {
   customers: () => call<Customer[]>('GET', '/members'),
   customer: (id: number) => call<CustomerDetail>('GET', `/members/${id}`),
   addCustomer: (b: { email: string; first_name: string; last_name: string }) => call<Customer>('POST', '/members', b),
+  importCustomers: (file: File, confirm = false) => { const f = new FormData(); f.append('file', file); if (confirm) { f.append('confirm', 'true'); f.append('consent', 'true') } return call<ImportReport>('POST', '/members/import', f) },
+  joinPage: () => call<JoinPage>('GET', '/join-page'),
+  setJoinPage: (open: boolean) => call<JoinPage>('PUT', '/join-page', { open }),
   addPoints: (id: number, total: number) => call<{ balance: number }>('POST', `/members/${id}/orders`, { total }),
   refreshGoogle: (id: number) => call('POST', `/members/${id}/google/refresh`),
   push: (member_ids: number[], message: string) => call<{ job_id: number }>('POST', '/push', { member_ids, message: message || null }),

@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, Send } from 'lucide-react'
+import { Download, FileUp, Plus, QrCode, Send } from 'lucide-react'
 import { api, type Customer, type CustomerDetail, type PushJob } from '../api'
+import { ImportDialog, JoinPageDialog } from './AddMany'
 import { CopyButton, Dialog, ErrorNote, errorText, Field, Tag } from '../ui'
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
+const PAGE = 100, MAX_SEND = 500 // the server takes at most 500 per update
+
 export default function Customers() {
+  const [bulk, setBulk] = useState<'join' | 'import' | null>(null), [search, setSearch] = useState(''), [limit, setLimit] = useState(PAGE)
   const [rows, setRows] = useState<Customer[] | null>(null)
   const [picked, setPicked] = useState<number[]>([])
   const [adding, setAdding] = useState<{ email: string; first_name: string; last_name: string } | null>(null)
@@ -29,14 +33,25 @@ export default function Customers() {
   })
   const pass = (c: CustomerDetail) => { const g = c.passes.google; return g?.google_removed_at ? <Tag tone="warn">Removed from phone</Tag> : g?.google_has_users ? <Tag tone="good">Saved on a phone</Tag> : <Tag>Not saved yet</Tag> }
 
+  const q = search.trim().toLowerCase()
+  const found = (rows ?? []).filter((c) => !q || c.name.toLowerCase().includes(q) || c.email.includes(q)), shown = found.slice(0, limit)
+  const allShown = !!shown.length && shown.every((c) => picked.includes(c.id))
+  const toggleShown = (on: boolean) => setPicked((p) => { const ids = shown.map((c) => c.id); return on ? [...new Set([...p, ...ids])] : p.filter((id) => !ids.includes(id)) })
+
   return <main className="page">
-    <div className="page-head"><h1>Customers</h1><span className="actions"><button className="btn" disabled={!picked.length} onClick={() => { setError(''); setSending(true) }}><Send size={16} />Send update{picked.length ? ` (${picked.length})` : ''}</button><button className="btn primary" onClick={() => { setError(''); setAdding({ email: '', first_name: '', last_name: '' }) }}><Plus size={16} />Add customer</button></span></div>
+    <div className="page-head"><h1>Customers</h1><span className="actions"><button className="btn" disabled={!picked.length || picked.length > MAX_SEND} onClick={() => { setError(''); setSending(true) }}><Send size={16} />Send update{picked.length ? ` (${picked.length})` : ''}</button><button className="btn" onClick={() => setBulk('join')}><QrCode size={16} />Join page</button><button className="btn" onClick={() => setBulk('import')}><FileUp size={16} />Import CSV</button><button className="btn primary" onClick={() => { setError(''); setAdding({ email: '', first_name: '', last_name: '' }) }}><Plus size={16} />Add customer</button></span></div>
     {!adding && !open && !sending && <ErrorNote>{error}</ErrorNote>}
     {result && <p className="note" role="status">{result}</p>}
-    {rows && !rows.length && <div className="empty"><h2>No customers yet</h2><p className="muted">Add one, then share their pass link or QR code.</p></div>}
-    {!!rows?.length && <div className="table-wrap"><table><thead><tr><th><input type="checkbox" aria-label="Select everyone" checked={picked.length === rows.length} onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.id) : [])} /></th><th>Customer</th><th>Level</th><th className="num">Points</th><th><span className="sr">Actions</span></th></tr></thead><tbody>
-      {rows.map((c) => <tr key={c.id}><td><input type="checkbox" aria-label={`Select ${c.name}`} checked={picked.includes(c.id)} onChange={() => setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id]))} /></td><td><b>{c.name}</b><small>{c.email}{c.updates_suppressed && ' - notifications off'}</small></td><td>{c.tier}</td><td className="num">{c.points_balance.toLocaleString()}</td><td className="row-actions"><button className="btn" onClick={() => run(async () => { setPoints(''); setOpen(await api.customer(c.id)) })}>Open pass</button></td></tr>)}
+    {rows && !rows.length && <div className="empty"><h2>No customers yet</h2><p className="muted">Turn on your join page, import a CSV, or add one yourself.</p></div>}
+    {picked.length > MAX_SEND && <p className="note" role="status">You can update {MAX_SEND} passes at a time. Unselect {(picked.length - MAX_SEND).toLocaleString()} to send.</p>}
+    {!!rows?.length && <div className="list-head"><input type="search" aria-label="Search customers" placeholder="Search name or email" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE) }} /><span className="muted">{q ? `${found.length.toLocaleString()} of ` : ''}{rows.length.toLocaleString()} {rows.length === 1 ? 'customer' : 'customers'}</span><a className="btn" href="/api/members/links.csv" download><Download size={16} />Pass links</a></div>}
+    {!!rows?.length && !found.length && <p className="muted">No customer matches that search.</p>}
+    {!!shown.length && <div className="table-wrap"><table><thead><tr><th><input type="checkbox" aria-label="Select everyone shown" checked={allShown} onChange={(e) => toggleShown(e.target.checked)} /></th><th>Customer</th><th>Pass</th><th>Level</th><th className="num">Points</th><th><span className="sr">Actions</span></th></tr></thead><tbody>
+      {shown.map((c) => <tr key={c.id}><td><input type="checkbox" aria-label={`Select ${c.name}`} checked={picked.includes(c.id)} onChange={() => setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id]))} /></td><td><b>{c.name}</b><small>{c.email}{c.updates_suppressed && ' - notifications off'}</small></td><td>{c.saved ? <Tag tone="good">On phone</Tag> : <Tag>Not saved</Tag>}</td><td>{c.tier}</td><td className="num">{c.points_balance.toLocaleString()}</td><td className="row-actions"><button className="btn" onClick={() => run(async () => { setPoints(''); setOpen(await api.customer(c.id)) })}>Open pass</button></td></tr>)}
     </tbody></table></div>}
+    {found.length > shown.length && <div className="actions start"><button className="btn" onClick={() => setLimit(limit + PAGE)}>Show more</button></div>}
+    {bulk === 'join' && <JoinPageDialog onClose={() => setBulk(null)} />}
+    {bulk === 'import' && <ImportDialog onClose={() => setBulk(null)} onAdded={load} />}
 
     {adding && <Dialog title="Add a customer" onClose={() => setAdding(null)}><form onSubmit={(e: FormEvent) => { e.preventDefault(); run(async () => { const c = await api.addCustomer(adding); setAdding(null); await load(); setOpen(await api.customer(c.id)) }) }}>
       <Field label="Email"><input type="email" required autoFocus value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} /></Field>

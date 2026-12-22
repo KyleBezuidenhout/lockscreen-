@@ -58,6 +58,14 @@ def get_pass(db: Session, member_id: int, platform: str) -> WalletPass | None:
                                                WalletPass.platform == platform)).scalar_one_or_none()
 
 
+def saved_member_ids(db: Session, store_id: int) -> set[int]:
+    """Customers Google or Apple has told us hold the pass right now."""
+    q = select(WalletPass.member_id).join(Member, Member.id == WalletPass.member_id).where(Member.store_id == store_id)
+    google = q.where(WalletPass.google_has_users.is_(True), WalletPass.google_removed_at.is_(None))
+    apple = q.where(select(AppleRegistration.id).where(AppleRegistration.pass_id == WalletPass.id).exists())
+    return set(db.scalars(google)) | set(db.scalars(apple))
+
+
 def bump_apple_content(p: WalletPass) -> None:
     """Whole-second, strictly increasing timestamps: they double as the passesUpdatedSince tag and
     the HTTP Last-Modified value, which only has second precision."""

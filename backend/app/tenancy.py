@@ -6,13 +6,14 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import Organization, PassTemplate, Store, utcnow
+from .services.customers import new_join_code
 
 
 def create_client(db: Session, name: str, *, domain: str = "", google_class_suffix: str | None = None) -> Store:
     org = Organization(name=name)
     db.add(org)
     db.flush()
-    store = Store(organization_id=org.id, name=name, domain=domain)
+    store = Store(organization_id=org.id, name=name, domain=domain, join_code=new_join_code(name))
     db.add(store)
     db.flush()
     db.add(PassTemplate(store_id=store.id, brand_name=name, program_name=f"{name} Rewards"[:100],
@@ -32,6 +33,8 @@ def seed(db: Session) -> None:
         get_template(db, store.id).published_at = utcnow()
     if store.onboarded_at is None:
         store.onboarded_at = utcnow()
+    for s_ in db.scalars(select(Store).where(Store.join_code.is_(None))):
+        s_.join_code = new_join_code(get_template(db, s_.id).brand_name)
     t = get_template(db, store.id)
     if t.google_class_suffix is None:
         t.google_class_suffix = s.google_class_suffix

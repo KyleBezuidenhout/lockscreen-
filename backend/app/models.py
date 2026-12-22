@@ -36,6 +36,9 @@ class Store(Base):
     # The client confirmed that everyone they add has agreed to receive pass updates.
     consent_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The public join page is /c/<join_code>. It ends up on printed QR codes, so it never changes.
+    join_code: Mapped[str | None] = mapped_column(String(60), unique=True)
+    join_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
 
 
@@ -100,6 +103,9 @@ class Member(Base):
     # Set when the holder uses the pass's own "stop updates" link. Pass content still refreshes on
     # demand; what stops is every notifying push (APNs signal and Google TEXT_AND_NOTIFY).
     updates_suppressed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")  # manual | import | join
+    # join: the customer ticked the box themselves. import: the client confirmed it for the whole file.
+    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     passes: Mapped[list["WalletPass"]] = relationship(back_populates="member")

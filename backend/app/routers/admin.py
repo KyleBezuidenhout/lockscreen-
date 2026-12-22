@@ -6,7 +6,6 @@ store, so another client's id behaves exactly like one that does not exist.
 import time
 from datetime import datetime, timezone
 
-import segno
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field
@@ -16,13 +15,14 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import AppleRegistration, DeliveryEvent, LedgerEntry, Member, PushJob, Store, WalletPass
+from ..models import AppleRegistration, DeliveryEvent, LedgerEntry, Member, PassTemplate, PushJob, Store, WalletPass
 from ..auth import Me, ready_workspace, signed_in
 from ..services import push
 from ..services.apple_pass import AppleNotConfigured
 from ..services.ledger import LedgerError, post_entry, reconcile, record_test_order
 from ..services.pass_view import build_pass_view, tier_for
-from ..services.wallet import google_save_link, refresh_google_install_state
+from ..services.customers import qr
+from ..services.wallet import google_save_link, refresh_google_install_state, saved_member_ids
 from ..tenancy import get_template
 from .public import issue_pkpass
 
@@ -45,12 +45,12 @@ def _public_join_url(serial: str) -> str | None:
     return f"{base}/join/{serial}" if base else None
 
 
-def member_summary(db: Session, m: Member) -> dict:
-    t = get_template(db, m.store_id)
+def member_summary(db: Session, m: Member, t: PassTemplate | None = None) -> dict:
+    t = t or get_template(db, m.store_id)
     return {"id": m.id, "email": m.email, "first_name": m.first_name, "last_name": m.last_name,
             "name": m.display_name, "serial_number": m.serial_number, "points_balance": m.points_balance,
             "lifetime_points": m.lifetime_points, "tier": tier_for(m.lifetime_points, t.tier_thresholds or {}),
-            "pass_message": m.pass_message, "created_at": _iso(m.created_at),
+            "pass_message": m.pass_message, "source": m.source, "created_at": _iso(m.created_at),
             "updates_suppressed": m.updates_suppressed,
             "updates_suppressed_at": _iso(m.updates_suppressed_at)}
 
@@ -82,7 +82,8 @@ class MemberIn(BaseModel):
 @router.get("/members")
 def list_members(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     ms = db.execute(select(Member).where(Member.store_id == store.id).order_by(desc(Member.id))).scalars().all()
-    return [member_summary(db, m) for m in ms]
+    t, saved = get_template(db, store.id), saved_member_ids(db, store.id)
+    return [member_summary(db, m, t) | {"saved": m.id in saved} for m in ms]
 
 
 @router.post("/members", status_code=201)
@@ -134,7 +135,7 @@ def member_qr(member_id: int, store: Store = Depends(ready_workspace), db: Sessi
     join = _public_join_url(m.serial_number)
     if not join:
         raise HTTPException(409, "PUBLIC_BASE_URL is not set")
-    return Response(segno.make(join, error="m").svg_inline(scale=6, border=2), media_type="image/svg+xml")
+    return Response(qr(join), media_type="image/svg+xml")
 
 
 @router.get("/members/{member_id}/apple.pkpass")
