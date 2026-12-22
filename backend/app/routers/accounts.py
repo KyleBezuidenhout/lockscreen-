@@ -30,7 +30,9 @@ class LoginIn(BaseModel):
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     auth.throttle(f"login-ip:{auth.client_ip(request)}", 50)
-    auth.throttle(f"login:{auth.normalize_email(body.email)}", 10)
+    email = auth.normalize_email(body.email)
+    auth.throttle(f"login:{email}:{auth.client_ip(request)}", 10)
+    auth.throttle(f"login:{email}", 200)  # high, so a stranger guessing cannot easily lock the owner out
     auth.start_session(db, auth.authenticate(db, body.email, body.password), response)
     return {"ok": True}
 

@@ -73,8 +73,7 @@ class GoogleWalletClient:
         self.s = settings or get_settings()
         if not self.s.google_configured:
             raise GoogleNotConfigured("GOOGLE_ISSUER_ID and GOOGLE_SERVICE_ACCOUNT_FILE are required")
-        with open(self.s.google_service_account_file) as f:
-            self._sa = json.load(f)
+        self._sa = self.s.google_service_account()
         if session is None:
             from google.auth.transport.requests import AuthorizedSession
             from google.oauth2 import service_account

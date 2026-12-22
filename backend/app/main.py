@@ -8,6 +8,7 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy import text
 
@@ -70,8 +71,10 @@ def init_db() -> None:
 
 
 def create_admin_app() -> FastAPI:
-    app = FastAPI(title="Wallet platform", on_startup=[init_db])
-    app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_methods=["*"],
+    s = get_settings()
+    docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if s.hosted else {}
+    app = FastAPI(title="Wallet platform", on_startup=[init_db], **docs)
+    app.add_middleware(CORSMiddleware, allow_origins=s.cors_origin_list, allow_methods=["*"],
                        allow_headers=["*"], allow_credentials=True)
     app.include_router(accounts.router)
     app.include_router(studio.router)
@@ -80,6 +83,19 @@ def create_admin_app() -> FastAPI:
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
+
+    @app.middleware("http")
+    async def harden(request, call_next):
+        r = await call_next(request)
+        r.headers["X-Frame-Options"] = "DENY"
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if s.hosted:
+            r.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return r
+
+    if s.web_dir:
+        app.mount("/", StaticFiles(directory=s.web_dir, html=True))  # last, so every route above wins
     return app
 
 

@@ -1,0 +1,11 @@
+**/.env
+**/.env.*
+**/.venv
+**/node_modules
+**/dist
+**/storage
+**/vault
+**/secrets
+.git
+research
+backend/tests

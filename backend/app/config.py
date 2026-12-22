@@ -1,12 +1,13 @@
 """All configuration comes from environment variables (or a gitignored backend/.env).
 
-Wallet keys, certificates and service-account files are referenced by PATH only and are
-never stored in the repository. See README.md for the full list.
+Wallet keys, certificates and service-account files are never stored in the repository. They are
+referenced by PATH, or, on a host without a private disk, the Google key comes from a secret variable. See README.md for the full list.
 """
+import json
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -33,6 +34,11 @@ class Settings(BaseSettings):
     # Where the web app is served. Invite links point here. HTTPS turns on Secure cookies.
     app_base_url: str = "http://localhost:5173"
 
+    # The built web app, served by the admin app when hosted. Empty locally, where Vite serves it.
+    web_dir: str = ""
+    # Only behind a proxy that always sets X-Real-IP itself (Railway does). Otherwise callers could forge it.
+    trust_real_ip: bool = False
+
     # Superwave's own workspace, created on first start.
     org_name: str = "Maison Noir (internal test)"
     store_name: str = "Maison Noir"
@@ -42,6 +48,7 @@ class Settings(BaseSettings):
     # Google Wallet
     google_issuer_id: str = ""
     google_service_account_file: str = ""  # path to the service-account JSON (outside git)
+    google_service_account_json: str = ""  # or the JSON itself
     google_class_suffix: str = "loyalty_v1"
     google_program_logo_url: str = ""  # optional override; else PUBLIC_BASE_URL/assets/...
 
@@ -81,13 +88,31 @@ class Settings(BaseSettings):
     org_legal_name: str = "Superwave"  # CSR subject organization
     vault_dir: Path = BACKEND_DIR / "vault"  # local stand-in for the real secret store
 
+    @field_validator("database_url")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        """Hosts hand out postgres:// or postgresql://; we use the psycopg 3 driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v.removeprefix(prefix)
+        return v
+
+    @property
+    def hosted(self) -> bool:
+        return self.app_base_url.startswith("https://")
+
+    def google_service_account(self) -> dict:
+        if self.google_service_account_json:
+            return json.loads(self.google_service_account_json)
+        return json.loads(Path(self.google_service_account_file).read_text())
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in f"{self.cors_origins},{self.app_base_url}".split(",") if o.strip()]
 
     @property
     def google_configured(self) -> bool:
-        return bool(self.google_issuer_id and self.google_service_account_file)
+        return bool(self.google_issuer_id and (self.google_service_account_file or self.google_service_account_json))
 
     @property
     def callback_recipient_id(self) -> str:

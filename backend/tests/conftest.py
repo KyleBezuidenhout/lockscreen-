@@ -12,12 +12,12 @@ os.environ["PUBLIC_BASE_URL"] = "https://tunnel.example.test"
 # Settings falls back to backend/.env for anything missing from the environment, so popping these
 # is not enough: a developer's real (or placeholder) .env would leak into the run. Setting them
 # empty wins over the file and reads as "not configured".
-for k in ("GOOGLE_ISSUER_ID", "GOOGLE_SERVICE_ACCOUNT_FILE", "GOOGLE_CLASS_SUFFIX", "GOOGLE_PROGRAM_LOGO_URL",
+for k in ("GOOGLE_ISSUER_ID", "GOOGLE_SERVICE_ACCOUNT_FILE", "GOOGLE_SERVICE_ACCOUNT_JSON", "TRUST_REAL_IP", "WEB_DIR", "GOOGLE_CLASS_SUFFIX", "GOOGLE_PROGRAM_LOGO_URL",
           "GOOGLE_CALLBACKS_ENABLED", "GOOGLE_CALLBACK_REQUIRE_SIGNATURE", "GOOGLE_CALLBACK_RECIPIENT_ID",
           "APPLE_PASS_TYPE_ID", "APPLE_TEAM_ID", "APPLE_PASS_P12_PATH", "APPLE_PASS_P12_PASSWORD",
           "APPLE_PASS_CERT_PATH", "APPLE_PASS_KEY_PATH", "APPLE_PASS_KEY_PASSWORD", "APPLE_WWDR_CERT_PATH",
           "ASC_ISSUER_ID", "ASC_KEY_ID", "ASC_PRIVATE_KEY_PATH"):
-    os.environ[k] = ""
+    os.environ[k] = "false" if k == "TRUST_REAL_IP" else ""
 os.environ["GOOGLE_CLASS_SUFFIX"] = "loyalty_v1"
 os.environ["GOOGLE_CALLBACKS_ENABLED"] = "true"
 os.environ["GOOGLE_CALLBACK_REQUIRE_SIGNATURE"] = "false"

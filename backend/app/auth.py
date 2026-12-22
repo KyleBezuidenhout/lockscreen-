@@ -79,6 +79,8 @@ def reset_throttle() -> None:
 
 
 def client_ip(request: Request) -> str:
+    if get_settings().trust_real_ip and (ip := request.headers.get("x-real-ip")):
+        return ip
     return request.client.host if request.client else "?"
 
 
@@ -98,7 +100,7 @@ def start_session(db: Session, user: User, response: Response) -> None:
     db.add(LoginSession(token_hash=digest(token), user_id=user.id, expires_at=now() + timedelta(days=SESSION_DAYS)))
     db.commit()
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", path="/",
-                        secure=get_settings().app_base_url.startswith("https://"))
+                        secure=get_settings().hosted)
 
 
 # ---------------------------------------------------------------- invites
