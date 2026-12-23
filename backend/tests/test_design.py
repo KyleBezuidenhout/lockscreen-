@@ -269,6 +269,13 @@ def test_templates_save_replace_use_and_delete(make_client):
     s = c.post(f"/api/studio/templates/{t['id']}/use").json()
     assert s["design"]["background_color"] == "#fedcba" and s["has_draft"]
     assert c.post("/api/studio/templates", json={"name": "S", "design": d, "shared": True}).status_code == 403
+    other = c.post("/api/studio/templates", json={"name": "Winter", "design": d}).json()[-1]
+    url = f"/api/studio/templates/{other['id']}"
+    assert c.put(url, json={"name": "Summer"}).status_code == 409 and c.put(url, json={"name": " "}).status_code == 422
+    assert c.put(url, json={"name": "Winter", "shared": True}).status_code == 403
+    renamed = next(x for x in c.put(url, json={"name": " Autumn "}).json() if x["id"] == other["id"])
+    assert renamed["name"] == "Autumn" and renamed["design"] == other["design"]
+    assert [x["id"] for x in c.delete(url).json()] == [t["id"]]
     assert c.delete(f"/api/studio/templates/{t['id']}").json() == []
 
 
@@ -286,6 +293,9 @@ def test_shared_templates_lend_the_look_but_not_the_brand(client, make_client):
     assert b.post(f"/api/studio/templates/{private['id']}/use").status_code == 404
     assert b.delete(f"/api/studio/templates/{shared['id']}").status_code == 403
     assert a.delete(f"/api/studio/templates/{shared['id']}").status_code == 403
+    for who in (a, b):
+        assert who.put(f"/api/studio/templates/{shared['id']}", json={"name": "X", "shared": True}).status_code == 403
+    assert b.put(f"/api/studio/templates/{private['id']}", json={"name": "X"}).status_code == 404
     got = b.post(f"/api/studio/templates/{shared['id']}/use").json()["design"]
     assert got["brand_name"] == "Bolt" and got["background_color"] == "#123123"
     copy = got["layout"]["banner"]["asset"]

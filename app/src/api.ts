@@ -93,6 +93,7 @@ export const api = {
   keepDraft: () => call('POST', '/studio/passes/keep'),
   templates: () => call<Template[]>('GET', '/studio/templates'),
   saveTemplate: (b: { name: string; design: Design; shared: boolean; replace: boolean }) => call<Template[]>('POST', '/studio/templates', b),
+  editTemplate: (id: number, b: { name: string; shared: boolean }) => call<Template[]>('PUT', `/studio/templates/${id}`, b),
   deleteTemplate: (id: number) => call<Template[]>('DELETE', `/studio/templates/${id}`),
   useTemplate: (id: number) => call<Studio>('POST', `/studio/templates/${id}/use`),
   customers: () => call<Customer[]>('GET', '/members'),

@@ -283,11 +283,9 @@ def use_pass(pass_id: int, store: Store = Depends(workspace), db: Session = Depe
 MAX_TEMPLATES = 50
 
 
-class TemplateIn(BaseModel):
+class TemplateDetails(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    design: Design
     shared: bool = False
-    replace: bool = False
 
     @field_validator("name")
     @classmethod
@@ -295,6 +293,11 @@ class TemplateIn(BaseModel):
         if not v.strip():
             raise ValueError("give it a name")
         return v.strip()
+
+
+class TemplateIn(TemplateDetails):
+    design: Design
+    replace: bool = False
 
 
 def _templates(db: Session, store: Store) -> list[SavedDesign]:
@@ -333,6 +336,22 @@ def save_template(body: TemplateIn, me: Me = Depends(signed_in), store: Store = 
         s = SavedDesign(store_id=store.id, name=body.name)
         db.add(s)
     s.design, s.shared = body.design.model_dump(mode="json"), body.shared
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "You already have a template with that name")
+    return list_templates(store, db)
+
+
+@router.put("/studio/templates/{template_id}")
+def edit_template(template_id: int, body: TemplateDetails, me: Me = Depends(signed_in),
+                  store: Store = Depends(workspace), db: Session = Depends(get_db)):
+    """Rename it, or start or stop sharing it. The design stays as it was saved."""
+    s = _template(db, store, template_id)
+    if s.store_id != store.id or ((s.shared or body.shared) and not me.user.is_admin):
+        raise HTTPException(403, "Only Superwave can change shared templates")
+    s.name, s.shared = body.name, body.shared
     try:
         db.commit()
     except IntegrityError:
