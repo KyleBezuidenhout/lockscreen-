@@ -3,8 +3,10 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.config import Settings, get_settings
+from app.db import get_db
 from app.main import create_admin_app, create_public_app
 
 
@@ -35,6 +37,16 @@ def test_studio_is_served_and_locked_down(hosted):
     assert "Studio" in r.text and r.headers["x-frame-options"] == "DENY" and "strict-transport-security" in r.headers
     assert hosted.get("/api/auth/me").status_code == 401
     assert hosted.get("/openapi.json").status_code == 404 and hosted.get("/docs").status_code == 404
+
+
+def test_health_check_notices_a_lost_database(hosted):
+    class Broken:
+        def execute(self, *_):
+            raise OperationalError("select 1", {}, Exception("secret host name"))
+    assert hosted.get("/healthz").json() == {"ok": True}
+    hosted.app.dependency_overrides[get_db] = lambda: Broken()
+    r = hosted.get("/healthz")
+    assert r.status_code == 503 and "secret" not in r.text
 
 
 def test_public_app_never_serves_the_studio(hosted):

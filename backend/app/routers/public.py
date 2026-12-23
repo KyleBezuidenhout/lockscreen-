@@ -11,7 +11,7 @@ import segno
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..auth import client_ip, throttle
@@ -76,7 +76,11 @@ def suppress_target(db: Session, serial: str, token: str) -> Member:
 
 
 @router.get("/healthz")
-def healthz():
+def healthz(db: Session = Depends(get_db)):
+    try:
+        db.execute(select(1))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Database unavailable") from None
     return {"ok": True}
 
 
