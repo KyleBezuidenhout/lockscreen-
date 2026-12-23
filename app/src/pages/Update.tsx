@@ -5,7 +5,14 @@ import { Dialog, ErrorNote, errorText, Field, Switch } from '../ui'
 
 const TAGS = [['first_name', 'First name'], ['name', 'Full name'], ['level', ''], ['points', ''], ['member_id', 'Member ID']] as const
 const WHY: Record<string, string> = { quiet: 'updated quietly', off: 'updated, notifications are off', not_saved: 'updated, not on a phone yet', limit: "updated quietly, today's limit was reached", failed: 'the message failed' }
-const count = (n: number) => (n === 1 ? '1 person' : `${n.toLocaleString()} people`)
+export const count = (n: number) => (n === 1 ? '1 person' : `${n.toLocaleString()} people`)
+
+/** Waits for a send to finish and says what happened. */
+export async function outcome(id: number): Promise<string> {
+  let job: PushJob
+  do { await new Promise((r) => setTimeout(r, 700)); job = await api.pushJob(id) } while (job.status === 'queued' || job.status === 'running')
+  return summary(job)
+}
 
 function summary(job: PushJob): string {
   const rows = job.summary?.results ?? [], told = rows.filter((r) => r.google?.notified).length
@@ -16,13 +23,30 @@ function summary(job: PushJob): string {
   return [told ? `Google accepted the notification for ${count(told)}.` : 'No notifications were sent.', ...Object.entries(other).map(([k, n]) => `${count(n)}: ${k}.`), problem ? `Problem: ${problem.detail}` : ''].filter(Boolean).join(' ')
 }
 
+export const LockCard = ({ title, message, link }: { title: string; message: string; link?: string }) => <div className="lock-card"><span><Wallet size={15} /> Google Wallet</span><b>{title}</b><p>{message || 'Your message shows here'}</p>{link && <u>{link}</u>}</div>
+
+export const Checks = ({ errors, warns }: { errors: UpdatePlan['checks']; warns: UpdatePlan['checks'] }) => !!(errors.length + warns.length) && <ul className="update-checks" role="status">{errors.map((c) => <li key={c.message} data-error>{c.message}</li>)}{warns.map((c) => <li key={c.message}><AlertTriangle size={14} />{c.message}</li>)}</ul>
+
+/** The message box, with buttons that fill in each person's own details. */
+export function MessageBox({ value, onChange, names }: { value: string; onChange: (v: string) => void; names: { level: string; points: string } }) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  const insert = (tag: string) => {
+    const el = box.current, at = el?.selectionStart ?? value.length, end = el?.selectionEnd ?? at
+    const next = `${value.slice(0, at)}{${tag}}${value.slice(end)}`
+    if (next.length > 300) return
+    onChange(next); requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tag.length + 2, at + tag.length + 2) })
+  }
+  return <div className="stack-s"><Field label="Message" hint={`${value.length} of 300. Under 120 is best for a lock screen.`}><textarea ref={box} rows={3} maxLength={300} value={value} onChange={(e) => onChange(e.target.value)} /></Field>
+    <div className="tags"><small>Fill in for each person</small>{TAGS.map(([t, n]) => <button type="button" key={t} onClick={() => insert(t)}>{n || (t === 'level' ? names.level : names.points)}</button>)}</div></div>
+}
+
 /** Change progress, write the notification, see it, send it. The server fills in names and applies Google's limits. */
 export default function Update({ ids, title, onClose, onSent }: { ids: number[]; title: string; onClose: () => void; onSent: (result: string) => void }) {
   const [setup, setSetup] = useState<UpdateSetup | null>(null)
   const [body, setBody] = useState<UpdateBody>({ member_ids: ids, change: { kind: 'none', level: '', value: 0 }, title: '', message: '', link: null, notify: true })
   const [plan, setPlan] = useState<{ of: UpdateBody; data: UpdatePlan } | null>(null)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [name, setName] = useState<string | null>(null)
-  const key = useRef(crypto.randomUUID()), suggested = useRef(''), box = useRef<HTMLTextAreaElement>(null)
+  const key = useRef(crypto.randomUUID()), suggested = useRef('')
   const set = (patch: Partial<UpdateBody>) => setBody((b) => ({ ...b, ...patch }))
 
   useEffect(() => { api.updateSetup().then(setSetup).catch((e) => setError(errorText(e))) }, [])
@@ -42,18 +66,10 @@ export default function Update({ ids, title, onClose, onSent }: { ids: number[];
     suggested.current = kind === 'none' ? '' : `Hi {first_name}, your ${label} is now {level}.${setup.percent ? ' You are {points}% of the way there.' : ''}`
     set({ change, message: suggested.current })
   }
-  const insert = (tag: string) => {
-    const el = box.current, at = el?.selectionStart ?? body.message.length, end = el?.selectionEnd ?? at
-    const next = `${body.message.slice(0, at)}{${tag}}${body.message.slice(end)}`
-    if (next.length > 300) return
-    set({ message: next }); requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tag.length + 2, at + tag.length + 2) })
-  }
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
   const submit = (e: FormEvent) => { e.preventDefault(); void run(async () => {
     const { job_id } = await api.sendUpdate(body, key.current)
-    let job: PushJob
-    do { await new Promise((r) => setTimeout(r, 700)); job = await api.pushJob(job_id) } while (job.status === 'queued' || job.status === 'running')
-    onSent(summary(job))
+    onSent(await outcome(job_id))
   }) }
 
   const p = plan?.data, fresh = plan?.of === body, errors = p?.checks.filter((c) => c.level === 'error') ?? [], warns = p?.checks.filter((c) => c.level === 'warn') ?? []
@@ -68,8 +84,7 @@ export default function Update({ ids, title, onClose, onSent }: { ids: number[];
       {(body.change.kind === 'set' || body.change.kind === 'add') && <Field label={body.change.kind === 'set' ? `New ${setup.points_label}${unit && ' (%)'}` : `Add how much${unit && ' (%)'}`}><input type="number" min={0} max={setup.percent ? 100 : 1000000} step={1} required value={body.change.value || ''} placeholder="0" onChange={(e) => set({ change: { ...body.change, value: Math.max(0, Math.min(1000000, Math.trunc(Number(e.target.value)) || 0)) } })} /></Field>}
       {!!setup.saved.length && <div className="field"><span>Saved messages</span><div className="saved">{setup.saved.map((s) => <span key={s.id}><button type="button" onClick={() => set({ title: s.title, message: s.message, link: s.link })}>{s.name}</button><button type="button" aria-label={`Delete ${s.name}`} disabled={busy} onClick={() => run(async () => { const saved = await api.deleteMessage(s.id); setSetup({ ...setup, saved }) })}><Trash2 size={13} /></button></span>)}</div></div>}
       <Field label="Title"><input maxLength={60} placeholder={setup.title} value={body.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-      <div className="stack-s"><Field label="Message" hint={`${body.message.length} of 300. Under 120 is best for a lock screen.`}><textarea ref={box} rows={3} maxLength={300} value={body.message} onChange={(e) => set({ message: e.target.value })} /></Field>
-        <div className="tags"><small>Fill in for each person</small>{TAGS.map(([t, n]) => <button type="button" key={t} onClick={() => insert(t)}>{n || (t === 'level' ? setup.level_label : setup.points_label)}</button>)}</div></div>
+      <MessageBox value={body.message} onChange={(message) => set({ message })} names={{ level: setup.level_label, points: setup.points_label }} />
       {body.link ? <div className="stack-s"><div className="two"><Field label="Link name"><input maxLength={40} placeholder="View details" value={body.link.label} onChange={(e) => set({ link: { ...body.link!, label: e.target.value } })} /></Field><Field label="Web address"><input maxLength={300} placeholder="https://" value={body.link.url} onChange={(e) => set({ link: { ...body.link!, url: e.target.value } })} /></Field></div><button type="button" className="text-btn" onClick={() => set({ link: null })}>Remove link</button></div>
         : <button type="button" className="text-btn" onClick={() => set({ link: { label: '', url: '' } })}><Link2 size={14} /> Add a link</button>}
       <Switch label="Send a notification" checked={body.notify} onChange={(notify) => set({ notify })} />
@@ -78,10 +93,10 @@ export default function Update({ ids, title, onClose, onSent }: { ids: number[];
     </div>
     <div className="update-side">
       <div className="lock" aria-label="Notification preview"><small>{body.notify ? 'On the lock screen' : 'Inside the pass, no notification'}</small>
-        <div className="lock-card"><span><Wallet size={15} /> Google Wallet</span><b>{p?.sample.title || setup.title}</b><p>{p?.sample.message || 'Your message shows here'}</p>{p?.sample.link && <u>{p.sample.link}</u>}</div>
+        <LockCard title={p?.sample.title || setup.title} message={p?.sample.message ?? ''} link={p?.sample.link} />
         <small>{p && ids.length > 1 ? `Example for ${p.sample.name}. ` : ''}Google decides the final look, and may shorten it. Links open from inside the pass.</small></div>
       {!!moved.length && <ul className="moves">{moved.slice(0, 5).map((x) => <li key={x.id}><b>{x.name}</b><span>{x.before.level} {x.before.points.toLocaleString()}{unit} to {x.after.level} {x.after.points.toLocaleString()}{unit}</span></li>)}{ids.length > 5 && <li><span>and others</span></li>}</ul>}
-      {!!(errors.length + warns.length) && <ul className="update-checks" role="status">{errors.map((c) => <li key={c.message} data-error>{c.message}</li>)}{warns.map((c) => <li key={c.message}><AlertTriangle size={14} />{c.message}</li>)}</ul>}
+      <Checks errors={errors} warns={warns} />
     </div></div>
       <ErrorNote>{error}</ErrorNote>
       <div className="actions"><span className="muted">{p && !errors.length && (told ? `${count(told)} will be notified` : 'Nobody will be notified')}</span><button className="btn primary" disabled={busy || !fresh || !!errors.length}>{busy ? 'Sending...' : body.notify && (!p || told) ? 'Send update' : 'Update quietly'}</button></div>

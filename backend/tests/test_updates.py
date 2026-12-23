@@ -209,3 +209,74 @@ def test_names_cannot_smuggle_in_a_link(shop):
     assert "<" not in obj["messages"][-1]["body"]
     with SessionLocal() as db:
         assert db.query(PushJob).filter(PushJob.key.is_not(None)).count() == 1
+
+
+# ---------------------------------------------------------------- publishing: silent or with a notification
+def redesign(shop, name="Inbox health"):
+    d = shop.c.get("/api/studio").json()["design"] | {"program_name": name}
+    assert shop.c.put("/api/studio/draft", json=d).status_code == 200
+
+
+def publish(shop, key=None, **words):
+    words = {"message": "Your pass was updated"} | words
+    return shop.c.post("/api/studio/publish", json={"notify": {"key": key or str(uuid.uuid4())} | words})
+
+
+def notified(obj):
+    return [m["body"] for m in obj.get("messages", []) if m.get("messageType", "").upper() == "TEXT_AND_NOTIFY"]
+
+
+def test_publishing_silently_tells_nobody(shop):
+    _, obj = shop.person()
+    redesign(shop)
+    r = shop.c.post("/api/studio/publish", json={"notify": None}).json()
+    assert r["job_id"] is None and not obj.get("messages")
+
+
+def test_publishing_with_a_notification_reaches_everyone_who_has_the_pass_once(shop):
+    _, nick = shop.person()
+    _, ana = shop.person("Ana")
+    _, away = shop.person("Olivia", saved=False)
+    redesign(shop)
+    key = str(uuid.uuid4())
+    r = publish(shop, key, message="Hi {first_name}, take a look").json()
+    results = shop.c.get(f"/api/push/{r['job_id']}").json()["summary"]["results"]
+    assert len(results) == 2 and all(x["google"]["notified"] for x in results)
+    assert notified(nick) == ["Hi Nick, take a look"] and notified(ana) == ["Hi Ana, take a look"]
+    assert nick["messages"][0]["header"] == "Inbox health"  # the new design's title, not the old one
+    assert not away.get("messages")
+    again = publish(shop, key, message="Hi {first_name}, take a look").json()
+    assert again["job_id"] == r["job_id"] and again["version"] == r["version"] and len(notified(nick)) == 1
+
+
+def test_a_message_that_cannot_go_out_stops_the_publish(shop):
+    redesign(shop)
+    before = shop.c.get("/api/studio").json()
+    assert "nobody to notify" in publish(shop).json()["detail"]
+    shop.person()
+    assert publish(shop, message="").status_code == 422 and publish(shop, message="Hi {nope}").status_code == 422
+    after = shop.c.get("/api/studio").json()
+    assert after["version"] == before["version"] and after["has_draft"]
+
+
+def test_the_publish_preview_uses_the_draft_and_changes_nothing(shop):
+    ask = lambda **b: shop.c.post("/api/studio/publish/preview", json=b).json()  # noqa: E731
+    redesign(shop)
+    assert ask()["people"] == 0
+    shop.person()
+    before = shop.c.get("/api/studio").json()
+    got = ask(message="Hi {first_name}")
+    assert (got["people"], got["notify"], got["checks"]) == (1, 1, [])
+    assert got["sample"]["title"] == "Inbox health" and got["sample"]["message"] == "Hi Nick"
+    assert shop.c.get("/api/studio").json() == before
+
+
+def test_publishing_respects_the_daily_limit_and_opt_outs(shop):
+    mid, obj = shop.person()
+    for i in range(3):
+        shop.send([mid], message=f"Note {i}")
+    redesign(shop)
+    assert shop.c.post("/api/studio/publish/preview", json={"message": "x"}).json()["notify"] == 0
+    r = publish(shop).json()
+    assert shop.c.get(f"/api/push/{r['job_id']}").json()["summary"]["results"][0]["google"]["why"] == "limit"
+    assert len(notified(obj)) == 3

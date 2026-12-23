@@ -5,6 +5,8 @@ import { bestSpot, fits, KIND_NAME, locate, PALETTE, place, remove, update, type
 import PassPreview from '../PassPreview'
 import { CopyButton, Dialog, ErrorNote, errorText, Tag } from '../ui'
 import Inspector, { type Change } from './Inspector'
+import Publish from './Publish'
+import { outcome } from './Update'
 import Templates, { SaveTemplate } from './Templates'
 
 const ICONS: Record<string, typeof User> = { text: AlignLeft, image: ImageIcon, link: LinkIcon, button: MousePointerClick, name: User, points: Star, level: Award, to_next: TrendingUp, since: CalendarDays, member_id: Hash }
@@ -31,6 +33,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
   const [error, setError] = useState(''), [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false), [busy, setBusy] = useState<'' | 'publish' | 'test'>('')
   const [phone, setPhone] = useState<{ url: string; qr: string } | null>(null)
+  const [asking, setAsking] = useState(false), [notice, setNotice] = useState('')
   const [naming, setNaming] = useState(false), [templates, setTemplates] = useState<Template[] | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null), [spot, setSpot] = useState<Spot | null>(null)
   const pending = useRef<Design | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined), chain = useRef<Promise<boolean>>(Promise.resolve(true))
@@ -134,9 +137,17 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
 
   const problems = useMemo(() => new Set(data?.checks.filter((c) => c.level === 'error').map((c) => c.block)), [data])
   if (!d || !data) return <main className="center"><ErrorNote>{error}</ErrorNote></main>
-  const publish = async () => {
-    setBusy('publish'); setError('')
-    try { if (await flush()) { adopt(await api.publish()); await onPublished() } } catch (e) { setError(errorText(e)) } finally { setBusy('') }
+  const ask = async () => { setError(''); setNotice(''); if (await flush()) setAsking(true) }
+  /** Errors before it is published go back to the window, so what was written there is not lost. */
+  const publish = async (notify: Parameters<typeof api.publish>[0]) => {
+    setBusy('publish')
+    try {
+      const { job_id, ...s } = await api.publish(notify)
+      adopt(s); setAsking(false); void onPublished()
+      if (!notify) setNotice('Published silently. Nobody was notified.')
+      else if (!job_id) setNotice('No notifications were sent, because Google did not accept the design.')
+      else { setNotice('Published. Sending notifications...'); try { setNotice(`Published. ${await outcome(job_id)}`) } catch (e) { setNotice(''); setError(`Published, but the result of the notifications could not be loaded. ${errorText(e)}`) } }
+    } finally { setBusy('') }
   }
   const discard = async () => { working.current++; clearTimeout(timer.current); pending.current = null; setSaveError(''); past.current = [...past.current, d]; setSelected('pass'); try { await chain.current; adopt(await api.discardDraft()) } catch (e) { setError(errorText(e)) } }
   const test = async () => { setBusy('test'); setError(''); try { if (await flush()) setPhone(await api.testPass()) } catch (e) { setError(errorText(e)) } finally { setBusy('') } }
@@ -155,10 +166,11 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     <section className="stage" aria-label="Your pass">
       <div className="stage-bar">
         <span className="actions start"><button className="icon-btn" aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={() => travel(past, future)}><Undo2 size={17} /></button><button className="icon-btn" aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={() => travel(future, past)}><Redo2 size={17} /></button>
-          <span role="status">{busy === 'publish' ? 'Publishing...' : saving ? 'Saving...' : saveError ? <Tag tone="bad">Not saved</Tag> : dirty ? <Tag tone="warn">Draft saved, not published</Tag> : !data.published_at ? <Tag>Not published</Tag> : data.google.live ? <Tag tone="good">{seen?.confirmed ? 'Live, confirmed by Google' : 'Live on Google'}</Tag> : <Tag tone="warn">Not on Google yet</Tag>}</span>{data.has_draft && <button className="text-btn" onClick={discard}>Discard</button>}{!dirty && data.google.live && <small>Publishing is silent. <a href="#/customers">Notify customers</a></small>}</span>
-        <span className="actions"><button className="btn" onClick={() => setNaming(true)}><Save size={16} />Save template</button><button className="btn" onClick={test} disabled={!!busy || !!errors.length || !data.google.available}><Smartphone size={16} />{busy === 'test' ? 'Preparing...' : 'Test on my phone'}</button><button className="btn primary" onClick={publish} disabled={!!busy || !needsPublish || !!errors.length}>Publish</button></span>
+          <span role="status">{busy === 'publish' ? 'Publishing...' : saving ? 'Saving...' : saveError ? <Tag tone="bad">Not saved</Tag> : dirty ? <Tag tone="warn">Draft saved, not published</Tag> : !data.published_at ? <Tag>Not published</Tag> : data.google.live ? <Tag tone="good">{seen?.confirmed ? 'Live, confirmed by Google' : 'Live on Google'}</Tag> : <Tag tone="warn">Not on Google yet</Tag>}</span>{data.has_draft && <button className="text-btn" onClick={discard}>Discard</button>}{!dirty && data.google.live && <small><a href="#/customers">Notify customers</a></small>}</span>
+        <span className="actions"><button className="btn" onClick={() => setNaming(true)}><Save size={16} />Save template</button><button className="btn" onClick={test} disabled={!!busy || !!errors.length || !data.google.available}><Smartphone size={16} />{busy === 'test' ? 'Preparing...' : 'Test on my phone'}</button><button className="btn primary" onClick={ask} disabled={!!busy || !needsPublish || !!errors.length}>Publish</button></span>
       </div>
       <ErrorNote>{saveError || error}</ErrorNote>
+      {notice && !dirty && <p className="notice" role="status">{notice}</p>}
       {data.google.error && <ErrorNote>Google did not accept this design: {data.google.error}. Fix it and publish again.</ErrorNote>}
       {!data.google.available && <ErrorNote>Google Wallet is not connected on this server.</ErrorNote>}
       {seen && !dirty && !seen.confirmed && <ErrorNote>Published, but Google holds something different. {seen.detail}. Publish again in a minute.</ErrorNote>}
@@ -171,6 +183,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     <section className="controls" aria-label="Settings"><Inspector d={d} selected={selected} change={change} select={setSelected} onError={setError} /></section>
 
     {drag && <div className="ghost" data-ok={spot ? true : undefined} style={{ left: drag.x, top: drag.y }}>{drag.name}</div>}
+    {asking && <Publish design={d} onClose={() => setAsking(false)} onPublish={publish} />}
     {naming && <SaveTemplate design={d} admin={admin} onClose={() => setNaming(false)} onSaved={(t) => { setTemplates(t); setNaming(false); setTab('templates') }} />}
     {phone && <Dialog title="Test on your phone" onClose={() => setPhone(null)}><p>Scan this with an Android phone, then tap <b>Add to Google Wallet</b>. It shows this design with sample details. Your customers see nothing.</p><div className="qr" dangerouslySetInnerHTML={{ __html: phone.qr }} /><small>Already added it? Your test pass updates by itself each time you press Test.</small><div className="actions"><CopyButton text={phone.url} /></div></Dialog>}
   </main>

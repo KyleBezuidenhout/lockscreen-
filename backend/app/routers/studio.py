@@ -1,7 +1,8 @@
 """Business setup and the pass design studio.
 
 Edits are saved to a draft. Publishing copies the draft into the live design, creates or updates the
-client's own Google class, and quietly refreshes passes that are already saved.
+client's own Google class, and refreshes passes that are already saved: silently, or with one
+notification to everyone who has the pass, whichever the person chose.
 """
 from collections import Counter
 from datetime import datetime, timezone
@@ -18,9 +19,9 @@ from sqlalchemy.orm import Session
 from ..auth import Me, ready_workspace, signed_in, workspace
 from ..config import get_settings
 from ..db import get_db
-from ..models import Member, PassTemplate, PastDesign, SavedDesign, Store, WalletPass
+from ..models import Member, PassTemplate, PastDesign, PushJob, SavedDesign, Store, WalletPass
 from ..security import test_pass_token
-from ..services import assets, push
+from ..services import assets, push, updates
 from ..services.design import Design, review
 from ..services.pass_view import live_design
 from ..services.wallet import google_holds, saved_member_ids, send_test_pass, sync_class
@@ -159,8 +160,60 @@ def discard_draft(store: Store = Depends(workspace), db: Session = Depends(get_d
     return studio_dict(db, store)
 
 
+class Notice(updates.Text):
+    key: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")  # one per opened window, so a double click notifies once
+
+
+class PublishIn(BaseModel):
+    notify: Notice | None = None  # none: update silently
+
+
+def _go_live(t: PassTemplate, d: Design) -> None:
+    for k, v in d.model_dump(mode="json").items():
+        setattr(t, k, v)
+    # The Apple renderer still reads these.
+    front = {b.type for r in d.layout.rows for b in r}
+    t.show_balance, t.show_tier = "points" in front, "level" in front
+    t.show_member_name, t.show_member_since = "name" in front, "since" in front
+    t.hero_asset = d.layout.banner.asset if d.layout.banner else None
+    t.custom_fields = [{"label": b.label, "value": b.value} for r in d.layout.rows for b in r if b.type == "text"]
+    t.draft = None
+    t.version += 1
+    t.updated_at = t.published_at = datetime.now(timezone.utc)
+
+
+def _holders(db: Session, store: Store) -> list[Member]:
+    """Everyone who has the pass in their wallet right now."""
+    return list(db.scalars(select(Member).where(Member.id.in_(saved_member_ids(db, store.id))).order_by(Member.id)))
+
+
+def _to_everyone(text: updates.Text, people: list[Member]) -> updates.UpdateIn:
+    # Built without the 500 people limit of the Update window: this is for all of them.
+    return updates.UpdateIn.model_construct(member_ids=[m.id for m in people], change=updates.Change(), notify=True,
+                                            title=text.title, message=text.message, link=text.link)
+
+
+@router.post("/studio/publish/preview")
+def preview_publish(body: updates.Text, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    """How many people have the pass, and what a notification would look like once the draft is live. Changes nothing."""
+    t, people = get_template(db, store.id), _holders(db, store)
+    if not people:
+        return {"people": 0, "notify": 0, "checks": [], "sample": None}
+    if t.draft is not None:
+        _go_live(t, Design.model_validate(t.draft))  # the message is checked against the new design, then undone
+    out = updates.plan(db, store, t, _to_everyone(body, people), people, {m.id for m in people})
+    db.rollback()
+    return {"people": len(people), "notify": out["counts"].get("notify", 0), "checks": out["checks"], "sample": out["sample"]}
+
+
 @router.post("/studio/publish")
-def publish(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+def publish(body: PublishIn | None = None, me: Me = Depends(signed_in), store: Store = Depends(ready_workspace),
+            db: Session = Depends(get_db)):
+    return publish_design(db, store, body.notify if body else None, me.user.id)
+
+
+def publish_design(db: Session, store: Store, notice: Notice | None = None, user_id: int = 0) -> dict:
+    """With a notice, a message that cannot go out stops the whole thing, so nothing is half done."""
     t = db.scalar(select(PassTemplate).where(PassTemplate.store_id == store.id).with_for_update())
     if store.status != "active":
         raise HTTPException(403, "This client is paused")
@@ -170,27 +223,31 @@ def publish(store: Store = Depends(ready_workspace), db: Session = Depends(get_d
         _check_assets(store, t, d)
         if t.published_at is not None:  # published before this list existed
             _remember(db, t, live_design(t), t.version, t.published_at)
-        for k, v in d.model_dump(mode="json").items():
-            setattr(t, k, v)
-        # The Apple renderer still reads these.
-        front = {b.type for r in d.layout.rows for b in r}
-        t.show_balance, t.show_tier = "points" in front, "level" in front
-        t.show_member_name, t.show_member_since = "name" in front, "since" in front
-        t.hero_asset = d.layout.banner.asset if d.layout.banner else None
-        t.custom_fields = [{"label": b.label, "value": b.value} for r in d.layout.rows for b in r if b.type == "text"]
-        t.draft = None
-        t.version += 1
-        t.updated_at = t.published_at = datetime.now(timezone.utc)
+        _go_live(t, d)
         _remember(db, t, d, t.version)
+    told: list[Member] = []
+    done = db.scalar(select(PushJob).where(PushJob.store_id == store.id, PushJob.key == notice.key)) if notice else None
+    if notice and done is None:
+        told = _holders(db, store)
+        if not told:
+            raise HTTPException(422, "Nobody has this pass in their wallet yet, so there is nobody to notify")
+        checks = updates.plan(db, store, t, _to_everyone(notice, told), told, {m.id for m in told})["checks"]
+        if checks and checks[0]["level"] == "error":
+            raise HTTPException(422, checks[0]["message"])
     db.commit()
-    check = None
+    check, job_id = None, done.id if done else None
     if get_settings().google_configured and not sync_class(db, t):
         check = google_holds(db, t)
         ids = list(db.scalars(select(Member.id).join(WalletPass).where(
             Member.store_id == store.id, WalletPass.platform == "google")))
-        if ids:
-            push.enqueue(db, store.id, ids, None, silent=True)
-    return studio_dict(db, store) | {"google_check": check}
+        if told:
+            job = updates.commit(db, store, t, _to_everyone(notice, told), notice.key, told, user_id)
+            push.submit(job.id)
+            job_id = job.id
+        rest = set(ids) - {m.id for m in told}
+        if rest and done is None:
+            push.enqueue(db, store.id, sorted(rest), None, silent=True)
+    return studio_dict(db, store) | {"google_check": check, "job_id": job_id}
 
 
 @router.post("/studio/assets/{kind}")

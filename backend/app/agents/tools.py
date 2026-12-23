@@ -40,7 +40,7 @@ GUIDE = """You design Google Wallet passes for one business. Work like a designe
 
 1. Call get_design first. It returns the draft (or the live design), what is wrong with it, and a picture.
 2. Change it with edit_design. Send only the parts that change; everything else stays. Look at the picture that comes back and fix what looks off or is reported.
-3. Edits only change a draft. Customers see nothing until publish, and publishing never notifies anyone. To notify people, use preview_update and then send_update.
+3. Edits only change a draft. Customers see nothing until publish, and the publish tool updates passes silently: phones show nothing. Many people do not know this, so before publishing explain it and ask which they want: update silently, or also notify everyone who has the pass. To notify, publish, then use preview_update and send_update.
 
 Where things can go (Google allows nothing else):
 - rows: up to 3 rows of up to 3 text blocks on the front. Two per row reads best. Labels under 20 characters, values under 15.
@@ -317,9 +317,10 @@ def test_on_phone() -> str:
 
 
 def publish() -> str:
-    """Make the current draft live for every customer. Silent: nobody is notified. Ask the person first."""
+    """Make the current draft live for every customer. This tool is always silent: nobody is notified. First ask the
+    person whether to update silently, or also notify the phones of everyone who has the pass."""
     with desk("can_publish") as k:
-        s = studio.publish(k.store, k.db)
+        s = studio.publish_design(k.db, k.store)
         return json.dumps({"live_version": s["version"], "on_google": s["google"]["live"],
                            "google_error": s["google"]["error"], "google_check": s["google_check"],
                            "note": "Published quietly. Nobody was notified."})
