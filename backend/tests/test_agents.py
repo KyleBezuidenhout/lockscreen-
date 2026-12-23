@@ -110,7 +110,7 @@ def test_strangers_are_told_where_to_sign_in(pub):
 def test_connect_and_list_tools(client, pub):
     a = connect(pub, client)
     tools = {t["name"]: t for t in a.rpc("tools/list").json()["result"]["tools"]}
-    assert len(tools) == 12 and tools["get_design"]["annotations"]["readOnlyHint"]
+    assert len(tools) == 13 and tools["get_design"]["annotations"]["readOnlyHint"]
     assert tools["send_update"]["annotations"]["destructiveHint"]
     listed = client.get("/api/agents").json()
     assert listed["url"] == f"{BASE}/mcp"
@@ -309,23 +309,26 @@ def test_templates(client, pub):
 def test_switches_apply_at_once(client, pub, google_env):
     a = connect(pub, client)
     a("edit_design", changes={"pass_title": "New look"})
-    for tool, args in (("publish", {}), ("list_customers", {}), ("preview_update", {"update": {"member_ids": [1], "message": "x"}}),
+    for tool, args in (("prepare_publish", {}), ("publish", {"how": "silent", "confirmation": "1-a-b"}), ("list_customers", {}), ("preview_update", {"update": {"member_ids": [1], "message": "x"}}),
                        ("send_update", {"update": {"member_ids": [1], "message": "x"}, "confirmation": "1-a-b"})):
         assert "switched off" in a.refused(tool, **args)
     cid = client.get("/api/agents").json()["connections"][0]["id"]
     client.put(f"/api/agents/{cid}", json={"can_publish": True, "can_notify": False})
-    out = a("publish")
+    assert "switched off" in a.refused("prepare_publish", message="Hello")
+    asked = a("prepare_publish")
+    assert [o["available"] for o in asked["options"]] == [True, False]
+    out = a("publish", how="silent", confirmation=asked["confirmation"])
     assert out["on_google"] and out["google_check"]["confirmed"]
     assert client.get("/api/studio").json()["design"]["program_name"] == "New look"
     assert "switched off" in a.refused("list_customers")
     client.put(f"/api/agents/{cid}", json={"can_publish": False, "can_notify": False})
-    assert "switched off" in a.refused("publish")
+    assert "switched off" in a.refused("prepare_publish")
 
 
 def test_a_design_with_errors_is_not_published(client, pub, google_env):
     a = connect(pub, client, can_publish=True)
     a("edit_design", changes={"layout": {"button": {"label": "Go", "value": ""}}})
-    assert "needs a web address" in a.refused("publish")
+    assert "needs a web address" in a.refused("prepare_publish")
 
 
 def test_test_pass(client, pub, google_env):
@@ -363,6 +366,70 @@ def test_notify_needs_a_preview_of_the_same_thing(client, pub, google_env, membe
         assert "expired" in a.refused("send_update", update=update, confirmation=ok)
     finally:
         tools.time.time = old
+
+
+def with_pass(client, google_env, member):
+    """The customer has the pass on their phone."""
+    client.post("/api/studio/publish")
+    client.get(f"/join/{member['serial_number']}/google", follow_redirects=False)
+    with SessionLocal() as db:
+        db.query(WalletPass).filter_by(member_id=member["id"]).one().google_has_users = True
+        db.commit()
+    for path, held in google_env["fake"].store.items():
+        held["hasUsers"] = "Object/" in path
+
+
+def sends():
+    with SessionLocal() as db:
+        return [(j.title, j.message) for j in db.query(PushJob).filter(PushJob.key.is_not(None))]
+
+
+def test_publishing_asks_first_and_sends_only_the_approved_words(client, pub, google_env, member):
+    with_pass(client, google_env, member)
+    a = connect(pub, client, can_publish=True, can_notify=True)
+    assert "nothing to publish" in a.refused("prepare_publish")
+    a("edit_design", changes={"pass_title": "New look"})
+    asked = a("prepare_publish")
+    assert asked["people_with_the_pass"] == 1 and [o["how"] for o in asked["options"] if o["available"]] == ["silent", "notify"]
+    # The answer to the first question is no approval of any wording.
+    assert "not what was confirmed" in a.refused("publish", how="notify", message="Hi", confirmation=asked["confirmation"])
+    assert "sends no message" in a.refused("publish", how="silent", message="Hi", confirmation=asked["confirmation"])
+    draft = a("prepare_publish", message="Hi {first_name}, new look")
+    assert draft["example"]["title"] == "New look" and draft["example"]["message"] == "Hi Test, new look" and draft["can_notify"]
+    ok = draft["confirmation"]
+    assert "not what was confirmed" in a.refused("publish", how="notify", message="Other words", confirmation=ok)
+    assert "not what was confirmed" in a.refused("publish", how="silent", confirmation=ok)
+    assert "not what was confirmed" in a.refused("publish", how="notify", message="x", confirmation="nonsense")
+    a("edit_design", changes={"pass_title": "Changed after"})
+    assert "not what was confirmed" in a.refused("publish", how="notify", message="Hi {first_name}, new look", confirmation=ok)
+    assert sends() == [] and client.get("/api/studio").json()["has_draft"]
+    ok = a("prepare_publish", message="Hi {first_name}, new look")["confirmation"]
+    out = a("publish", how="notify", message="Hi {first_name}, new look", confirmation=ok)
+    assert out["on_google"] and out["notifications_accepted_by_google"] == 1
+    again = a("publish", how="notify", message="Hi {first_name}, new look", confirmation=ok)  # a retry
+    assert again["note"] and sends() == [(None, "Hi {first_name}, new look")]
+
+
+def test_publishing_silently_sends_nothing_and_confirmations_expire(client, pub, google_env, member, monkeypatch):
+    with_pass(client, google_env, member)
+    a = connect(pub, client, can_publish=True, can_notify=True)
+    a("edit_design", changes={"pass_title": "Quiet"})
+    ok = a("prepare_publish")["confirmation"]
+    import app.agents.tools as tools
+    late = time.time() + 901
+    with monkeypatch.context() as m:
+        m.setattr(tools.time, "time", lambda: late)
+        assert "expired" in a.refused("publish", how="silent", confirmation=ok)
+    out = a("publish", how="silent", confirmation=ok)
+    assert out["on_google"] and "Nobody was notified" in out["note"] and sends() == []
+
+
+def test_wording_google_would_refuse_cannot_be_published(client, pub, google_env, member):
+    with_pass(client, google_env, member)
+    a = connect(pub, client, can_publish=True, can_notify=True)
+    a("edit_design", changes={"pass_title": "New"})
+    bad = a("prepare_publish", message="Card 4111 1111 1111 1111")
+    assert not bad["can_notify"] and bad["confirmation"] is None and bad["checks"][0]["level"] == "error"
 
 
 def test_updates_google_would_refuse_get_no_confirmation(client, pub, google_env, member):

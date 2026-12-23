@@ -154,7 +154,7 @@ Waiting on the owner for the phone test? Continue with section 1.
 - Images are rendered to size at signed `/img/...` addresses that change whenever the image does.
 - `backend/tests/test_design.py` checks passes against Google's own API description, saved in `tests/google_wallet_schema.json`.
 - Every publish is a version in `past_designs`, and replaced drafts are kept there too. `wallet_passes.design_version` is the version Google last confirmed for each customer, which is what the Passes page counts.
-- Publish asks each time: update silently, or notify everyone who has the pass (`publish_design` in `routers/studio.py`). Other notifications go out from the Update window; point changes are silent. Both use the same rules (`services/updates.py`). It counts `add_message_notify` events so a 4th notification in 24 hours is never requested, trims a pass to Google's 10 messages, and uses one code path for the preview and the send.
+- Publish asks each time: update silently, or notify everyone who has the pass (`publish_design` in `routers/studio.py`). Agents must call `prepare_publish` first: it has them explain both and agree the wording, and its confirmation fits only that choice, wording and design. Other notifications go out from the Update window; point changes are silent. Both use the same rules (`services/updates.py`). It counts `add_message_notify` events so a 4th notification in 24 hours is never requested, trims a pass to Google's 10 messages, and uses one code path for the preview and the send.
 - The details page keeps Google's own order. Overriding it could hide update messages.
 
 ## Agents (MCP)
