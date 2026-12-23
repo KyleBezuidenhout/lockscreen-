@@ -174,10 +174,10 @@ Project `superwave-wallet`: one `wallet` service built from `Dockerfile`, one Po
 - Port 8000 is the studio and admin API. Port 8001 is what phones and Google reach. Give each its own domain and never point the pass domain at 8000.
 - Variables: `DATABASE_URL`, `APP_SECRET_KEY` (must stay the same for ever, pass links depend on it), `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_ISSUER_ID`, `GOOGLE_CLASS_SUFFIX`, `ADMIN_EMAIL`, `PUBLIC_BASE_URL`, `APP_BASE_URL`, `PORT=8001` (health check), `TRUST_REAL_IP=true`, `STORAGE_DIR=/data`.
 - Deploy committed code only: `git archive HEAD | tar -x -C <clean folder>`, then `railway up --service wallet` from that folder.
-- Move the data: `backend/scripts/copy_to_railway.sh <new id> <linked folder>`. It REPLACES what is on Railway, so never run it after the switch.
+- `backend/scripts/copy_to_railway.sh` REPLACES the live data with the local copy. It was for the switch and now refuses to run without `REPLACE_LIVE_DATA=yes`.
 - Backups: Railway snapshots both volumes on a schedule (Postgres daily, weekly, monthly; images daily, weekly). To test or read one, restore it into a new service, then delete that service and its volume. Tested 24 Dec 2026.
 - Alerts: Railway emails project members when a deployment crashes. The `uptime-check` service runs every 5 minutes, requests every address in its `URLS` variable, and exits with an error if one fails five tries, which counts as a crash.
-- Going live: stop the local backend, run the copy, add both custom domains, change the DNS records as DNS only, set `APP_BASE_URL`, point `URLS` at `/healthz` on both domains, then stop the local tunnel.
+- LIVE since 24 Dec 2026: https://app.meetautom8.com (8000) and https://wallet.meetautom8.com (8001), both CNAME, DNS only. Local runs are for development: never start the old `wallet` tunnel, and use a separate database, because the local `.env` holds the real Google key.
 
 ## Rules
 

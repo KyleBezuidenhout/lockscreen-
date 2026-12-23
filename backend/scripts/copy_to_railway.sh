@@ -2,6 +2,8 @@
 # Copy the local database and uploaded images to Railway, REPLACING what is there. Railway must be running this code.
 #   scripts/copy_to_railway.sh <new-copy-id> <folder linked with `railway link`>
 set -euo pipefail
+# Railway has held the live data since 24 Dec 2026. Running this would replace it with the old copy on this computer.
+[ "${REPLACE_LIVE_DATA:-}" = yes ] || { echo "Refused: this REPLACES the live data. Set REPLACE_LIVE_DATA=yes only if you mean it."; exit 1; }
 ID=$1; LINKED=$2; HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$LINKED"
 keep=(--service wallet --skip-deploys --json)
 status() { railway service list --json | python3 -c "import json,sys;print([s['deploymentId']+' '+s['status'] for s in json.load(sys.stdin) if s['name']=='wallet'][0])"; }
