@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     apple_pass_key_password: str = ""
     apple_wwdr_cert_path: str = ""  # Apple WWDR G4 intermediate (PEM or DER)
 
+    # Shared demo passes at /go/<name>, for showing iPhone before our own Apple signing exists. JSON:
+    # {"name": {"title", "text", "color", "apple": <.pkpass address>, "google": <save address>}}
+    demo_passes: dict[str, dict[str, str]] = {}
+
     # APNs for pass updates uses the SAME pass type certificate (certificate-based TLS).
     # Wallet passes always use the production APNs gateway, even in development.
     apns_host: str = "https://api.push.apple.com"

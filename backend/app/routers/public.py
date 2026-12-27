@@ -6,7 +6,9 @@ pass may interrupt them, and a client's join page can only add a new customer, n
 an existing one.
 """
 import html
+from types import SimpleNamespace
 
+import requests
 import segno
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -87,7 +89,7 @@ def healthz(db: Session = Depends(get_db)):
 @router.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     """Google requires robots.txt to allow Googlebot on the callback path."""
-    return "User-agent: *\nDisallow: /join/\nDisallow: /c/\nDisallow: /stop/\nDisallow: /t/\n\nUser-agent: Googlebot\nDisallow:\n"
+    return "User-agent: *\nDisallow: /join/\nDisallow: /c/\nDisallow: /go/\nDisallow: /stop/\nDisallow: /t/\n\nUser-agent: Googlebot\nDisallow:\n"
 
 
 @router.get("/stop/{serial}/{token}", response_class=HTMLResponse)
@@ -224,7 +226,7 @@ def join_page(serial: str, request: Request, platform: str | None = Query(None),
     #    come back to this same URL, where detection works properly.
     if d.is_desktop:
         url = _install_url(serial)
-        qr = segno.make(url, error="m").svg_inline(scale=5, border=1)
+        qr = segno.make(url, error="m").svg_inline(omitsize=True, border=1)
         both = "".join(_wallet_button(serial, w, primary=False)
                        for w in ("apple", "google") if _available(w))
         body = (head +
@@ -280,6 +282,60 @@ def join_google(serial: str, db: Session = Depends(get_db)):
     if url is None:
         raise HTTPException(502, reason)
     return RedirectResponse(url, status_code=302)
+
+
+# ---------------------------------------------------------------- shared demo passes
+def _demo(name: str) -> dict[str, str]:
+    demo = get_settings().demo_passes.get(name)
+    if demo is None:
+        raise HTTPException(404, "Unknown pass")
+    return demo
+
+
+@router.get("/go/{name}", response_class=HTMLResponse)
+def demo_page(name: str, request: Request, platform: str | None = Query(None)):
+    """One shared pass on our own address. Everyone who opens it gets the same pass."""
+    demo = _demo(name)
+    d = detect(request.headers.get("user-agent"), platform)
+    url = f"{get_settings().public_base_url.rstrip('/')}/go/{name}"
+    title = demo["title"]
+    body = f"<h1>{html.escape(title)}</h1><p>{html.escape(demo.get('text', ''))}</p>"
+    if d.webview:
+        body += (f'<div class="warn"><b>Open this in {d.browser_name} first</b>{html.escape(d.webview)} usually cannot '
+                 f"add passes to your wallet. Tap {html.escape(d.webview_hint)} and choose &ldquo;Open in "
+                 f'{d.browser_name}&rdquo;.</div><button class="btn ghost" id="cp" data-url="{html.escape(url, quote=True)}">'
+                 f'Copy link instead</button><p class="sub"><a href="?platform={d.platform}">Try adding it here anyway</a></p>')
+    elif d.is_desktop:
+        body += (f'<div class="qr">{segno.make(url, error="m").svg_inline(omitsize=True, border=1)}</div>'
+                 "<p>Scan this with your phone&rsquo;s camera to add the pass.</p>")
+    else:
+        other, phone = ("android", "Android") if d.platform == "ios" else ("ios", "iPhone")
+        path = "apple.pkpass" if d.wallet == "apple" else "google"
+        body += (f'<a class="btn ghost" href="/go/{name}/{path}">Add to {d.wallet_label}</a>'
+                 f'<p class="sub">On {phone} instead? <a href="?platform={other}">Add to {d.other_label}</a></p>')
+    body += '<p class="sub">Passes by Meetautom8</p>'
+    page = SimpleNamespace(background_color=demo.get("color", "#050505"))
+    return _page(title, body, page, JOIN_CSS, COPY_JS + (IPAD_JS if d.maybe_ipad else ""))
+
+
+@router.get("/go/{name}/apple.pkpass")
+def demo_apple(name: str):
+    """Passed through, not redirected, so the phone only ever sees our address."""
+    demo = _demo(name)
+    try:
+        r = requests.get(demo["apple"], timeout=10)
+        r.raise_for_status()
+    except requests.RequestException:
+        raise HTTPException(502, "The pass could not be loaded. Try again in a minute.") from None
+    if not r.content.startswith(b"PK"):
+        raise HTTPException(502, "The pass could not be loaded. Try again in a minute.")
+    return Response(content=r.content, media_type="application/vnd.apple.pkpass",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.pkpass"', "Cache-Control": "no-store"})
+
+
+@router.get("/go/{name}/google")
+def demo_google(name: str):
+    return RedirectResponse(_demo(name)["google"], status_code=302)
 
 
 # ---------------------------------------------------------------- a client's public join page
