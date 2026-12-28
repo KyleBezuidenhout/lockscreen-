@@ -39,6 +39,9 @@ class Store(Base):
     # The public join page is /c/<join_code>. It ends up on printed QR codes, so it never changes.
     join_code: Mapped[str | None] = mapped_column(String(60), unique=True)
     join_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Most notifying pushes one pass may receive in 24h before the rest go in quietly. Google's own
+    # ceiling is 3 per pass per day; a higher value risks bouncing off Google on the Android side.
+    notify_cap: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
 
 
@@ -371,3 +374,45 @@ class AgentToken(Base):
     access_id: Mapped[int] = mapped_column(ForeignKey("agent_access.id"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # access | refresh
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+def new_slug() -> str:
+    return uuid.uuid4().hex
+
+
+class WebhookEndpoint(Base):
+    """One inbound URL a client gives to an outside system (Salesforce, n8n, their CRM). The outside
+    system POSTs a status change here; the rules below turn it into a pass update. The URL is
+    /hook/<slug>; the slug is unguessable and the secret signs or bears the request."""
+    __tablename__ = "webhook_endpoints"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    slug: Mapped[str] = mapped_column(String(64), unique=True, default=new_slug)
+    secret_enc: Mapped[str] = mapped_column(Text)  # Fernet-encrypted shared secret (whsec_...)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # When a rule asks to notify but the pass is already at its 24h cap: true rejects the call (429,
+    # nothing applied) so the caller's workflow sees it did not fire; false applies the change and
+    # lets the message go in quietly, like the studio does.
+    reject_on_limit: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Dotted path to a stable id in the payload (e.g. "event.id"), so a redelivered webhook is a
+    # no-op. Null falls back to a hash of the body.
+    idempotency_path: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WebhookRule(Base):
+    """One client-defined rule under an endpoint: when the inbound JSON matches, find the member it
+    is about and apply an update. All paths are the client's own, so the system adapts to whatever
+    shape they send. `config` is validated by services.automations.RuleConfig before it is stored."""
+    __tablename__ = "webhook_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    endpoint_id: Mapped[int] = mapped_column(ForeignKey("webhook_endpoints.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    position: Mapped[int] = mapped_column(Integer, default=0)  # first match wins, lowest first
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    config: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

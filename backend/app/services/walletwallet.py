@@ -209,7 +209,7 @@ def sync(db: Session, member_id: int, *, job_id: int | None = None, message: str
          link: dict | None = None, allow_notify: bool = True, create: bool = False) -> dict:
     """Bring one customer's pass up to date from committed data, and notify if asked.
     `create` makes the pass when there is none yet: only for someone who is adding it right now."""
-    from .updates import NOTIFY_LIMIT, notified_today
+    from .updates import notified_today, store_cap
     out = {"updated": False, "notified": False, "has_users": None, "why": "", "save_url": None, "serial": None, "error": ""}
 
     def done(outcome: str, action: str, detail: str) -> dict:
@@ -236,7 +236,7 @@ def sync(db: Session, member_id: int, *, job_id: int | None = None, message: str
         f"Your balance is now {view.balance} {view.balance_label.lower()}." if changed and allow_notify else None)
     why = ("quiet" if not allow_notify else "off" if member.updates_suppressed else
            "not_saved" if not p.google_has_users else
-           "limit" if notified_today(db, [member_id])[member_id] >= NOTIFY_LIMIT else
+           "limit" if notified_today(db, [member_id])[member_id] >= store_cap(db, member.store_id) else
            # Phones only announce a message that differs from the last one.
            "repeat" if text and text == p.last_note else "")
     if text and len(text) > MAX_NOTE:

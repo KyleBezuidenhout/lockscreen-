@@ -11,7 +11,7 @@ from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
 from . import events, images, walletwallet
 from .design import Design, sample_points
-from .updates import MAX_MESSAGES, NOTIFY_LIMIT, notified_today
+from .updates import MAX_MESSAGES, notified_today, store_cap
 from .google_wallet import GoogleResult, GoogleWalletClient, missing_from
 from .pass_view import PassView, build_pass_view, facts_for, live_design
 
@@ -246,7 +246,7 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
     # Never ask Google for a notification it would refuse, or spend one on a pass nobody has yet.
     out["why"] = ("quiet" if not allow_notify else "off" if member.updates_suppressed else
                   "not_saved" if p.google_has_users is False else
-                  "limit" if notified_today(db, [member_id])[member_id] >= NOTIFY_LIMIT else "")
+                  "limit" if notified_today(db, [member_id])[member_id] >= store_cap(db, member.store_id) else "")
     if out["why"] == "off":
         events.record(db, platform="google", action="add_message", outcome="skipped", member_id=member_id,
                       job_id=job_id, detail="Holder stopped notifications for this pass; object updated silently")

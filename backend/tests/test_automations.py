@@ -1,0 +1,198 @@
+"""Inbound client webhooks: client-defined rules turn an outside status change into one pass update,
+and the caller gets a machine-readable answer about whether the notification fired."""
+import pytest
+
+from app.security import webhook_signature
+
+STEPS = {"Provisioning": 0, "Warming up": 25, "Live": 100}
+APPROVED = {"deal": {"status": "Approved", "id": "D-1"}, "lead": {"email": "nick@acme.example.com"}}
+
+
+@pytest.fixture
+def shop(make_client, google_env):
+    """A published pass, one customer with it on a phone, and a webhook endpoint with no rules yet."""
+    c, fake = make_client("up@acme.example.com", "Acme"), google_env["fake"]
+    d = c.get("/api/studio").json()["design"]
+    d |= {"program_name": "Deal status", "tier_label": "Status", "tier_thresholds": STEPS}
+    d["layout"]["rows"] = [[{"id": "a", "type": "level"}]]
+    c.put("/api/studio/draft", json=d)
+    assert c.post("/api/studio/publish").status_code == 200
+
+    def person(email="nick@acme.example.com", name="Nick", saved=True):
+        m = c.post("/api/members", json={"email": email, "first_name": name}).json()
+        c.post(f"/api/members/{m['id']}/google/save-link")
+        key = next(k for k in fake.store if k.endswith(m["serial_number"]))
+        if saved:
+            fake.store[key]["hasUsers"] = True
+            c.post(f"/api/members/{m['id']}/google/refresh")
+        return m, fake.store[key]
+
+    def endpoint(**body):
+        r = c.post("/api/automations/endpoints", json={"name": "CRM", "idempotency_path": "deal.id", **body})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def rule(ep_id, **cfg):
+        config = {"match": [{"path": "deal.status", "op": "equals", "value": "Approved"}],
+                  "identify": {"path": "lead.email", "by": "email"},
+                  "change": {"kind": "level", "from_path": "deal.status", "map": {"Approved": "Warming up", "Live": "Live"}},
+                  "message": "Hi {first_name}, your deal is {level}", "notify": True}
+        config.update(cfg)
+        r = c.post(f"/api/automations/endpoints/{ep_id}/rules", json={"name": "deal", "config": config})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def fire(slug, secret, payload=APPROVED, *, sig=False):
+        raw = _dump(payload)
+        if sig:  # send exact bytes we signed, so the server hashes the same body
+            return c.post(f"/hook/{slug}", content=raw, headers={"Content-Type": "application/json",
+                                                                 "X-Signature": "sha256=" + webhook_signature(secret, raw)})
+        return c.post(f"/hook/{slug}", content=raw, headers={"Content-Type": "application/json",
+                                                             "Authorization": f"Bearer {secret}"})
+
+    return type("Shop", (), {"c": c, "fake": fake, "person": staticmethod(person),
+                             "endpoint": staticmethod(endpoint), "rule": staticmethod(rule), "fire": staticmethod(fire)})
+
+
+def _dump(payload):
+    import json
+    return json.dumps(payload).encode()
+
+
+def test_rule_updates_the_pass_and_notifies(shop):
+    m, obj = shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    r = shop.fire(ep["slug"], ep["secret"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "applied": True, "fired": True, "reason": "sent",
+                        "rule": "deal", "member_id": m["id"], "job_id": r.json()["job_id"]}
+    assert shop.c.get(f"/api/members/{m['id']}").json()["tier"] == "Warming up"
+    msg = obj["messages"][-1]
+    assert msg["messageType"] == "TEXT_AND_NOTIFY" and msg["body"] == "Hi Nick, your deal is Warming up"
+
+
+def test_hmac_signature_is_accepted(shop):
+    shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    assert shop.fire(ep["slug"], ep["secret"], sig=True).status_code == 200
+
+
+def test_bad_secret_is_rejected(shop):
+    shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    r = shop.fire(ep["slug"], "whsec_wrong")
+    assert r.status_code == 401 and r.json()["reason"] == "bad_signature"
+
+
+def test_no_customer_matches(shop):
+    shop.person(email="someone@else.example.com")
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    r = shop.fire(ep["slug"], ep["secret"])
+    assert r.status_code == 404 and r.json()["reason"] == "no_member"
+
+
+def test_no_rule_matches(shop):
+    shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    r = shop.fire(ep["slug"], ep["secret"], payload={"deal": {"status": "Pending", "id": "D-2"}, "lead": {"email": "nick@acme.example.com"}})
+    assert r.status_code == 422 and r.json()["reason"] == "no_rule_matched"
+
+
+def test_rate_limit_is_rejected_with_retry_after(shop):
+    m, _ = shop.person()
+    assert shop.c.put("/api/automations/settings", json={"notify_cap": 1}).status_code == 200
+    ep = shop.endpoint()  # reject_on_limit defaults to True
+    shop.rule(ep["id"], match=[{"path": "deal.status", "op": "one_of", "value": ["Approved", "Live"]}])
+    assert shop.fire(ep["slug"], ep["secret"]).json()["fired"] is True
+    # A second, different notifying change: the cap is spent, so nothing is applied and the caller is told.
+    second = {"deal": {"status": "Live", "id": "D-9"}, "lead": {"email": "nick@acme.example.com"}}
+    r = shop.fire(ep["slug"], ep["secret"], payload=second)
+    assert r.status_code == 429
+    body = r.json()
+    assert body["reason"] == "rate_limited" and body["applied"] is False and body["retry_after"] > 0
+    assert shop.c.get(f"/api/members/{m['id']}").json()["tier"] == "Warming up"  # not moved to Live
+
+
+def test_downgrade_mode_applies_quietly_over_the_cap(shop):
+    m, _ = shop.person()
+    shop.c.put("/api/automations/settings", json={"notify_cap": 1})
+    ep = shop.endpoint(reject_on_limit=False)
+    shop.rule(ep["id"], match=[{"path": "deal.status", "op": "one_of", "value": ["Approved", "Live"]}])
+    assert shop.fire(ep["slug"], ep["secret"]).json()["fired"] is True
+    second = {"deal": {"status": "Live", "id": "D-9"}, "lead": {"email": "nick@acme.example.com"}}
+    r = shop.fire(ep["slug"], ep["secret"], payload=second)
+    assert r.status_code == 200
+    assert r.json()["reason"] == "rate_limited" and r.json()["applied"] is True and r.json()["fired"] is False
+    assert shop.c.get(f"/api/members/{m['id']}").json()["tier"] == "Live"  # data moved, just no buzz
+
+
+def test_redelivery_is_idempotent(shop):
+    m, _ = shop.person()
+    ep = shop.endpoint()  # idempotency_path = deal.id
+    shop.rule(ep["id"])
+    first = shop.fire(ep["slug"], ep["secret"])
+    assert first.json()["fired"] is True
+    again = shop.fire(ep["slug"], ep["secret"])  # same deal.id -> no second apply
+    assert again.status_code == 200 and "already" in again.json()["reason"]
+
+
+def test_disabled_endpoint_is_refused(shop):
+    shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    shop.c.put(f"/api/automations/endpoints/{ep['id']}", json={"name": "CRM", "enabled": False})
+    r = shop.fire(ep["slug"], ep["secret"])
+    assert r.status_code == 403 and r.json()["reason"] == "endpoint_disabled"
+
+
+def test_invalid_rule_config_is_refused_on_save(shop):
+    shop.person()
+    ep = shop.endpoint()
+    r = shop.c.post(f"/api/automations/endpoints/{ep['id']}/rules",
+                    json={"name": "bad", "config": {"identify": {"path": "lead.email", "by": "email"},
+                                                    "notify": True, "message": ""}})
+    assert r.status_code == 422
+
+
+def test_analytics_counts_passes_activity_and_webhooks(shop):
+    m, _ = shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    shop.fire(ep["slug"], ep["secret"])                                   # fired
+    shop.fire(ep["slug"], "whsec_wrong")                                  # bad_signature
+    shop.fire(ep["slug"], ep["secret"], payload={"deal": {"status": "Approved", "id": "D-X"},
+                                                  "lead": {"email": "nobody@acme.example.com"}})  # no_member
+
+    a = shop.c.get("/api/analytics?preset=monthly").json()
+    assert a["preset"] == "monthly"
+    assert a["passes"]["active_with_users"] == 1 and a["passes"]["total"] == 1
+    assert a["activity"]["notifications"] >= 1 and a["activity"]["updates"] >= 1
+    assert a["webhooks"]["received"] == 3 and a["webhooks"]["fired"] == 1
+    assert a["webhooks"]["by_reason"].get("sent") == 1
+    assert a["webhooks"]["by_reason"].get("bad_signature") == 1
+    assert a["webhooks"]["by_reason"].get("no_member") == 1
+    assert any(d["webhooks_fired"] >= 1 for d in a["daily"])
+
+
+def test_analytics_custom_range_needs_dates(shop):
+    assert shop.c.get("/api/analytics?preset=custom").status_code == 422
+    assert shop.c.get("/api/analytics?preset=custom&start=2026-12-01&end=2026-11-01").status_code == 422
+    assert shop.c.get("/api/analytics?preset=custom&start=2026-12-01&end=2026-12-28").status_code == 200
+
+
+def test_test_fire_is_a_dry_run(shop):
+    m, _ = shop.person()
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    r = shop.c.post(f"/api/automations/endpoints/{ep['id']}/test", json={"payload": APPROVED})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["matched_rule"] == "deal" and body["member"]["id"] == m["id"]
+    assert body["change"]["level"] == "Warming up" and body["would_fire"] is True
+    # Nothing was sent or changed.
+    assert shop.c.get(f"/api/members/{m['id']}").json()["tier"] == "Provisioning"

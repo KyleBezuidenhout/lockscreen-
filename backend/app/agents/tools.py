@@ -29,7 +29,7 @@ from ..db import SessionLocal
 from ..models import AgentAccess, Member, PassTemplate, PushJob, Store, User
 from ..routers import studio, updates
 from ..security import agent_confirmation
-from ..services import assets, fetch, preview
+from ..services import analytics, assets, fetch, preview
 from ..services.design import Block, BlockId, Code, Design, ImageBlock, LinkBlock
 from ..services.updates import Text, UpdateIn
 from ..services.wallet import saved_member_ids
@@ -467,13 +467,30 @@ def send_update(update: UpdateIn, confirmation: str) -> str:
         return json.dumps(_result(k, updates.send(updates.SendIn(**update.model_dump(), key=nonce), k.me, k.store, k.db)["job_id"]))
 
 
+def wallet_analytics(
+    range: Annotated[Literal["daily", "weekly", "monthly", "custom"],
+                     Field(description="A rolling window (daily=24h, weekly=7d, monthly=30d) or 'custom' with dates.")] = "monthly",
+    start: Annotated[str | None, Field(description="For 'custom': first day, like 2026-12-01.")] = None,
+    end: Annotated[str | None, Field(description="For 'custom': last day (inclusive), like 2026-12-28.")] = None,
+) -> str:
+    """Read-only numbers for this business over a date range: active passes with users, total users,
+    average users per pass, updates made, notifications sent vs suppressed, and inbound webhook results
+    (fired, failed, and a breakdown by reason). Same figures the studio Analytics page shows."""
+    with desk() as k:
+        try:
+            s, e = analytics.resolve_range(range, start, end)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        return json.dumps({"preset": range, **analytics.summary(k.db, k.store.id, s, e)}, ensure_ascii=False)
+
+
 TOOLS = ((get_design, "See the design", READ), (edit_design, "Edit the design", EDIT), (add_image, "Add an image", EDIT),
          (list_images, "List images", READ), (list_designs, "List passes and templates", READ),
          (open_design, "Open a pass or template", EDIT), (save_template, "Save as template", EDIT),
          (test_on_phone, "Test on a phone", EDIT), (prepare_publish, "Prepare to publish", READ),
          (publish, "Publish the design", OUTSIDE),
          (list_customers, "List customers", READ), (preview_update, "Preview a notification", READ),
-         (send_update, "Send a notification", OUTSIDE))
+         (send_update, "Send a notification", OUTSIDE), (wallet_analytics, "See the numbers", READ))
 
 
 def add_to(server: MCPServer) -> None:

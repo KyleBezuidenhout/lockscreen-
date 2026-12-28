@@ -5,6 +5,8 @@ import { ErrorNote, errorText, Logo } from './ui'
 import { InvitePage, SignIn } from './pages/Access'
 import Admin from './pages/Admin'
 import Agents, { ConnectPage } from './pages/Agents'
+import Analytics from './pages/Analytics'
+import AutomationsPage from './pages/Automations'
 import Customers from './pages/Customers'
 import Passes from './pages/Passes'
 import Setup from './pages/Setup'
@@ -17,7 +19,7 @@ const useHash = () => {
   return hash.replace(/^#\/?/, '').split('/')
 }
 
-const tabs = [['studio', 'Design studio'], ['passes', 'Passes'], ['templates', 'Templates'], ['customers', 'Customers'], ['agents', 'Agents'], ['business', 'Business']] as const
+const tabs = [['studio', 'Design studio'], ['passes', 'Passes'], ['templates', 'Templates'], ['customers', 'Customers'], ['automations', 'Automations'], ['analytics', 'Analytics'], ['agents', 'Agents'], ['business', 'Business']] as const
 
 export default function App() {
   const [route, param] = useHash()
@@ -56,6 +58,8 @@ export default function App() {
       : page === 'passes' ? <Passes key={c.id} />
       : page === 'templates' ? <TemplatesPage key={c.id} admin={me.is_admin} />
       : page === 'customers' ? <Customers key={c.id} />
+      : page === 'automations' ? <AutomationsPage key={c.id} />
+      : page === 'analytics' ? <Analytics key={c.id} />
       : page === 'agents' ? <Agents key={c.id} />
       : page === 'business' ? <Setup key={c.id} onSaved={load} />
       : <Studio key={c.id} admin={me.is_admin} onPublished={load} />}

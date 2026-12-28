@@ -110,8 +110,9 @@ def test_strangers_are_told_where_to_sign_in(pub):
 def test_connect_and_list_tools(client, pub):
     a = connect(pub, client)
     tools = {t["name"]: t for t in a.rpc("tools/list").json()["result"]["tools"]}
-    assert len(tools) == 13 and tools["get_design"]["annotations"]["readOnlyHint"]
+    assert len(tools) == 14 and tools["get_design"]["annotations"]["readOnlyHint"]
     assert tools["send_update"]["annotations"]["destructiveHint"]
+    assert tools["wallet_analytics"]["annotations"]["readOnlyHint"]
     listed = client.get("/api/agents").json()
     assert listed["url"] == f"{BASE}/mcp"
     assert [(c["name"], c["host"], c["can_publish"], c["can_notify"]) for c in listed["connections"]] == [

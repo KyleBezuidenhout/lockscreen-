@@ -17,7 +17,8 @@ from . import models  # noqa: F401 - register tables
 from .agents.server import Agents, attach
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import accounts, admin, agents, apple_ws, customers, google_ws, public, studio, updates, wallet_ws
+from .routers import (accounts, admin, agents, analytics, apple_ws, automations, customers, google_ws, hooks, public,
+                      studio, updates, wallet_ws)
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -75,6 +76,7 @@ MIGRATIONS = (
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS google_saves INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS last_note TEXT",
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS quiet_note TEXT",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS notify_cap INTEGER NOT NULL DEFAULT 3",
 )
 
 
@@ -97,12 +99,15 @@ def create_admin_app() -> FastAPI:
     app.include_router(studio.router)
     app.include_router(customers.router)  # before admin: /members/links.csv vs /members/{id}
     app.include_router(updates.router)
+    app.include_router(automations.router)
+    app.include_router(analytics.router)
     app.include_router(agents.router)
     app.include_router(admin.router)
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
     app.include_router(wallet_ws.router)
+    app.include_router(hooks.router)  # also here so inbound webhooks work in local dev
 
     @app.middleware("http")
     async def harden(request, call_next):
@@ -133,6 +138,7 @@ def create_public_app() -> FastAPI:
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
     app.include_router(wallet_ws.router)
+    app.include_router(hooks.router)
     attach(app, served)
     return app
 

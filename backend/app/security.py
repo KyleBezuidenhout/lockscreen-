@@ -92,3 +92,28 @@ def check_test_pass_token(token: str) -> tuple[int, int] | None:
 def agent_confirmation(what: str) -> str:
     """Proves an agent previewed exactly this update before asking to send it."""
     return _hmac("agent-send", what)[:32]
+
+
+def new_webhook_secret() -> str:
+    """A per-endpoint shared secret the client puts in their sender. Shown once, stored encrypted."""
+    import secrets
+    return "whsec_" + secrets.token_urlsafe(32)
+
+
+def webhook_signature(secret: str, raw: bytes) -> str:
+    """HMAC-SHA256 of the raw request body, hex. Senders put it in X-Signature: sha256=<hex>."""
+    return hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+
+
+def check_webhook_auth(secret: str, raw: bytes, *, authorization: str | None, signature: str | None) -> bool:
+    """Accept either a bearer secret or an HMAC signature of the body. Constant-time either way."""
+    if authorization and authorization.startswith("Bearer "):
+        if hmac.compare_digest(authorization[len("Bearer "):].strip(), secret):
+            return True
+    if signature:
+        want = webhook_signature(secret, raw)
+        for part in signature.split():  # "sha256=<hex>" or several space-separated candidates
+            cand = part.split("=", 1)[1] if "=" in part else part
+            if hmac.compare_digest(cand.strip(), want):
+                return True
+    return False

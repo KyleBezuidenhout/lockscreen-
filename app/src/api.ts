@@ -118,6 +118,39 @@ export const api = {
   changeAgent: (id: number, b: May) => call<Agents>('PUT', `/agents/${id}`, b),
   removeAgent: (id: number) => call<Agents>('DELETE', `/agents/${id}`),
   pushJob: (id: number) => call<PushJob>('GET', `/push/${id}`),
+  automations: () => call<Automations>('GET', '/automations'),
+  setNotifyCap: (notify_cap: number) => call<{ notify_cap: number; google_ceiling: number }>('PUT', '/automations/settings', { notify_cap }),
+  createEndpoint: (b: EndpointIn) => call<Endpoint>('POST', '/automations/endpoints', b),
+  updateEndpoint: (id: number, b: EndpointIn) => call<Endpoint>('PUT', `/automations/endpoints/${id}`, b),
+  rotateSecret: (id: number) => call<Endpoint>('POST', `/automations/endpoints/${id}/secret`),
+  deleteEndpoint: (id: number) => call('DELETE', `/automations/endpoints/${id}`),
+  createRule: (endpointId: number, b: RuleIn) => call<Rule>('POST', `/automations/endpoints/${endpointId}/rules`, b),
+  updateRule: (id: number, b: RuleIn) => call<Rule>('PUT', `/automations/rules/${id}`, b),
+  deleteRule: (id: number) => call('DELETE', `/automations/rules/${id}`),
+  testFire: (endpointId: number, payload: unknown) => call<TestFire>('POST', `/automations/endpoints/${endpointId}/test`, { payload }),
+  analytics: (preset: AnalyticsPreset, start?: string, end?: string) =>
+    call<Analytics>('GET', `/analytics?preset=${preset}${preset === 'custom' ? `&start=${start}&end=${end}` : ''}`),
 }
 
 export const assetUrl = (name: string | null) => (name ? `/api/studio/assets/${name}` : null)
+
+// ---------------------------------------------------------------- automations (inbound webhooks)
+export type Endpoint = { id: number; name: string; slug: string; url: string; enabled: boolean; reject_on_limit: boolean; idempotency_path: string; last_called_at: string | null; created_at: string; secret?: string }
+export type EndpointIn = { name: string; enabled?: boolean; reject_on_limit?: boolean; idempotency_path?: string }
+export type MatchCond = { path: string; op: string; value?: unknown }
+export type RuleConfig = { match: MatchCond[]; identify: { path: string; by: 'email' | 'external_id' | 'serial' }; change: { kind: 'none' | 'level' | 'set' | 'add'; level?: string; from_path?: string; map?: Record<string, string>; value?: number }; title: string; message: string; notify: boolean }
+export type Rule = { id: number; endpoint_id: number; name: string; position: number; enabled: boolean; config: RuleConfig }
+export type RuleIn = { name: string; position?: number; enabled?: boolean; config: RuleConfig }
+export type Catalog = { match_ops: [string, string][]; identify_by: [string, string][]; change_kinds: [string, string][]; levels: string[]; points_label: string; level_label: string; member_tokens: string[]; published: boolean }
+export type Automations = { endpoints: Endpoint[]; rules: Rule[]; settings: { notify_cap: number; google_ceiling: number }; catalog: Catalog }
+export type TestFire = { matched_rule: string | null; member: { id: number; name: string; email: string } | string | null; reason?: string; change?: RuleConfig['change']; message?: string; notify?: boolean; would_fire?: boolean; notified_today?: number; cap?: number }
+
+// ---------------------------------------------------------------- analytics
+export type AnalyticsPreset = 'daily' | 'weekly' | 'monthly' | 'custom'
+export type Analytics = {
+  preset: string; range: { start: string; end: string }
+  passes: { total: number; active_with_users: number; total_users: number; avg_users_per_pass: number }
+  activity: { updates: number; silent_updates: number; notifications: number; suppressed: number; notified_share: number }
+  webhooks: { received: number; fired: number; failed: number; by_reason: Record<string, number> }
+  daily: { date: string; updates: number; notifications: number; webhooks_fired: number }[]
+}

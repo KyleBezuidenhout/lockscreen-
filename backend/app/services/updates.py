@@ -21,7 +21,7 @@ from .design import TOKEN, LinkBlock, fill, link_uri
 from .ledger import post_entry
 from .pass_view import facts_for, live_design, tier_for
 
-NOTIFY_LIMIT = 3      # Google: notifying messages per pass in 24 hours
+NOTIFY_LIMIT = 3      # Google: notifying messages per pass in 24 hours (default cap and safe ceiling)
 MAX_MESSAGES = 10     # Google: messages a pass can hold
 MAX_POINTS = 1_000_000_000
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
@@ -59,6 +59,17 @@ class UpdateIn(Text):
     member_ids: list[int] = Field(min_length=1, max_length=500)
     change: Change = Field(default_factory=Change)
     notify: bool = True
+
+
+# ---------------------------------------------------------------- the per-pass daily notify cap
+def cap_for(store: Store) -> int:
+    """How many notifying pushes one pass may get in 24h. Per client, defaulting to Google's 3."""
+    return store.notify_cap or NOTIFY_LIMIT
+
+
+def store_cap(db: Session, store_id: int) -> int:
+    row = db.scalar(select(Store.notify_cap).where(Store.id == store_id))
+    return row or NOTIFY_LIMIT
 
 
 # ---------------------------------------------------------------- what Google has already been sent
@@ -101,12 +112,13 @@ def is_percent(t: PassTemplate) -> bool:
 # ---------------------------------------------------------------- the plan
 def plan(db: Session, store: Store, t: PassTemplate, body: UpdateIn, members: list[Member], saved: set[int]) -> dict:
     levels, sent = t.tier_thresholds or {}, notified_today(db, [m.id for m in members])
+    cap = cap_for(store)
     people = []
     for m in members:
         points, lifetime = after(m, body.change, levels)
         state = ("quiet" if not body.notify else "not_saved" if m.id not in saved else "off" if m.updates_suppressed
-                 else "limit" if sent[m.id] >= NOTIFY_LIMIT else "notify")
-        people.append({"id": m.id, "name": m.display_name, "state": state, "left": max(0, NOTIFY_LIMIT - sent[m.id]),
+                 else "limit" if sent[m.id] >= cap else "notify")
+        people.append({"id": m.id, "name": m.display_name, "state": state, "left": max(0, cap - sent[m.id]),
                        "before": {"points": m.points_balance, "level": tier_for(m.lifetime_points, levels)},
                        "after": {"points": points, "level": tier_for(lifetime, levels)}, "_lifetime": lifetime})
     first = next((i for i, p in enumerate(people) if p["state"] == "notify"), 0)
@@ -197,7 +209,7 @@ def review(db: Session, store: Store, t: PassTemplate, body: UpdateIn, members: 
         if by["off"]:
             add("warn", f"No notification for {who(by['off'])}: they turned notifications off. Their pass still updates")
         if by["limit"]:
-            add("warn", f"No notification for {who(by['limit'])}: Google allows {NOTIFY_LIMIT} a day per pass. "
+            add("warn", f"No notification for {who(by['limit'])}: the limit is {cap_for(store)} a day per pass. "
                         "It goes into the pass quietly")
         last = [p for p in by["notify"] if p["left"] == 1]
         if last:
