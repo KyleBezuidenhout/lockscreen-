@@ -19,7 +19,7 @@ export default function Setup({ first = false, onSaved }: { first?: boolean; onS
       <Field label="Website" hint="Linked from the back of your pass."><input required inputMode="url" placeholder="example.com" value={b.website} onChange={(e) => set({ website: e.target.value })} /></Field>
       <Field label="Support email"><input type="email" required value={b.support_email} onChange={(e) => set({ support_email: e.target.value })} /></Field>
       <Field label="What does your business do?"><textarea rows={3} maxLength={600} value={b.about} onChange={(e) => set({ about: e.target.value })} /></Field>
-      {first && <label className="consent"><input type="checkbox" required checked={b.consent} onChange={(e) => set({ consent: e.target.checked })} /><span>I will only add customers who have agreed to get a pass and updates from us.</span></label>}
+      {(first || !b.consent) && <label className="consent"><input type="checkbox" required checked={b.consent} onChange={(e) => set({ consent: e.target.checked })} /><span>I will only add customers who have agreed to get a pass and updates from us.</span></label>}
       <ErrorNote>{error}</ErrorNote>
       <div className="actions start"><button className="btn primary" disabled={busy}>{busy ? 'Saving...' : first ? 'Continue to design' : 'Save'}</button>{saved && !first && <span className="muted" role="status">Saved. Website changes reach your pass the next time you publish.</span>}</div>
     </form>}
