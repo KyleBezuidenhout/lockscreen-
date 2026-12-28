@@ -1,205 +1,128 @@
-import { useEffect, useState } from 'react'
-import { api, type Automations, type Catalog, type Endpoint, type Rule, type RuleConfig, type TestFire } from '../api'
-import { CopyButton, Dialog, ErrorNote, errorText, Field, Switch, Tag } from '../ui'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
+import { api, type Automations, type Endpoint, type EndpointIn, type Rule, type TestFire } from '../api'
+import { CopyButton, day, Dialog, ErrorNote, errorText, Field, Switch, Tag } from '../ui'
+import { EXAMPLE, lost, readSample, sentence } from './automationParts'
+import RuleEditor from './RuleEditor'
 
-const BLANK: RuleConfig = { match: [{ path: '', op: 'equals', value: '' }], identify: { path: '', by: 'email' },
-  change: { kind: 'level', from_path: '', map: {}, level: '', value: 0 }, title: '', message: '', notify: true }
-
-function RuleEditor({ cat, rule, onSave, onClose }: { cat: Catalog; rule: RuleConfig; onSave: (c: RuleConfig, name: string) => Promise<void>; onClose: () => void; name?: string }) {
-  const [c, setC] = useState<RuleConfig>(structuredClone(rule))
-  const [name, setName] = useState('')
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const set = (patch: Partial<RuleConfig>) => setC({ ...c, ...patch })
-  const needsValue = (op: string) => !['exists', 'missing'].includes(op)
-  const mapRows = Object.entries(c.change.map ?? {})
-
-  const save = async () => {
-    setBusy(true); setError('')
-    try { await onSave(c, name) } catch (e) { setError(errorText(e)); setBusy(false) }
-  }
-
-  return <Dialog title="Rule" wide onClose={onClose}>
-    <div className="stack">
-      <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Deal approved" /></Field>
-
-      <fieldset><legend>When this comes in</legend>
-        {c.match.map((m, i) => <div key={i} className="cond-row">
-          <input placeholder="field, e.g. deal.status" value={m.path} onChange={(e) => { const match = [...c.match]; match[i] = { ...m, path: e.target.value }; set({ match }) }} />
-          <select value={m.op} onChange={(e) => { const match = [...c.match]; match[i] = { ...m, op: e.target.value }; set({ match }) }}>
-            {cat.match_ops.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-          {needsValue(m.op) && <input placeholder="value" value={String(m.value ?? '')} onChange={(e) => { const match = [...c.match]; match[i] = { ...m, value: e.target.value }; set({ match }) }} />}
-          <button className="btn quiet" onClick={() => set({ match: c.match.filter((_, j) => j !== i) })}>Remove</button>
-        </div>)}
-        <button className="btn" onClick={() => set({ match: [...c.match, { path: '', op: 'equals', value: '' }] })}>Add condition</button>
-        <p className="muted">All conditions must be true. Leave empty to fire on every call.</p>
-      </fieldset>
-
-      <fieldset><legend>Which customer it's about</legend>
-        <div className="cond-row">
-          <select value={c.identify.by} onChange={(e) => set({ identify: { ...c.identify, by: e.target.value as RuleConfig['identify']['by'] } })}>
-            {cat.identify_by.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-          <span className="muted">from field</span>
-          <input placeholder="e.g. lead.email" value={c.identify.path} onChange={(e) => set({ identify: { ...c.identify, path: e.target.value } })} />
-        </div>
-      </fieldset>
-
-      <fieldset><legend>What changes on the pass</legend>
-        <select value={c.change.kind} onChange={(e) => set({ change: { ...c.change, kind: e.target.value as RuleConfig['change']['kind'] } })}>
-          {cat.change_kinds.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
-        {c.change.kind === 'level' && <div className="stack-s indent">
-          <label className="radio"><input type="radio" checked={!c.change.from_path} onChange={() => set({ change: { ...c.change, from_path: '' } })} /> Always set to
-            <select disabled={!!c.change.from_path} value={c.change.level ?? ''} onChange={(e) => set({ change: { ...c.change, level: e.target.value } })}>
-              <option value="">Choose {cat.level_label.toLowerCase()}</option>{cat.levels.map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-          </label>
-          <label className="radio"><input type="radio" checked={!!c.change.from_path} onChange={() => set({ change: { ...c.change, from_path: c.change.from_path || 'status' } })} /> Map from a field</label>
-          {!!c.change.from_path && <div className="indent stack-s">
-            <input placeholder="field to read, e.g. deal.status" value={c.change.from_path} onChange={(e) => set({ change: { ...c.change, from_path: e.target.value } })} />
-            {mapRows.map(([from, to], i) => <div key={i} className="cond-row">
-              <input placeholder="incoming value" value={from} onChange={(e) => { const map: Record<string, string> = {}; mapRows.forEach(([f, t], j) => { map[j === i ? e.target.value : f] = t }); set({ change: { ...c.change, map } }) }} />
-              <span className="muted">&rarr;</span>
-              <select value={to} onChange={(e) => { const map = { ...c.change.map }; map[from] = e.target.value; set({ change: { ...c.change, map } }) }}>
-                <option value="">Choose {cat.level_label.toLowerCase()}</option>{cat.levels.map((l) => <option key={l} value={l}>{l}</option>)}
-              </select>
-              <button className="btn quiet" onClick={() => { const map = { ...c.change.map }; delete map[from]; set({ change: { ...c.change, map } }) }}>Remove</button>
-            </div>)}
-            <button className="btn" onClick={() => set({ change: { ...c.change, map: { ...c.change.map, '': '' } } })}>Add mapping</button>
-          </div>}
-        </div>}
-        {(c.change.kind === 'set' || c.change.kind === 'add') && <div className="cond-row indent">
-          <input type="number" placeholder={cat.points_label} value={c.change.value ?? 0} onChange={(e) => set({ change: { ...c.change, value: Number(e.target.value), from_path: '' } })} />
-          <span className="muted">or read from field</span>
-          <input placeholder="e.g. order.points" value={c.change.from_path ?? ''} onChange={(e) => set({ change: { ...c.change, from_path: e.target.value } })} />
-        </div>}
-      </fieldset>
-
-      <fieldset><legend>Message</legend>
-        <Switch label="Send a notification (otherwise it updates quietly)" checked={c.notify} onChange={(notify) => set({ notify })} />
-        <input placeholder="Title (optional)" value={c.title} onChange={(e) => set({ title: e.target.value })} />
-        <textarea rows={2} placeholder="Hi {first_name}, your deal is {level}" value={c.message} onChange={(e) => set({ message: e.target.value })} />
-        <p className="muted">Member tokens: {cat.member_tokens.map((t) => `{${t}}`).join(' ')}. Pull from the incoming data with {'{{path}}'}, e.g. {'{{deal.owner}}'}.</p>
-      </fieldset>
-
-      <ErrorNote>{error}</ErrorNote>
-      <div className="actions"><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void save()}>Save rule</button></div>
-    </div>
-  </Dialog>
+const NOT_BUILT: Record<string, string> = {
+  no_level_match: 'the value sent is not one you listed in the rule', value_not_a_number: 'the field it reads is not a number', value_out_of_range: 'the number is too big or below zero',
 }
 
-function TestDialog({ endpoint, onClose }: { endpoint: Endpoint; onClose: () => void }) {
-  const [text, setText] = useState('{\n  "deal": { "status": "Approved", "id": "D-1" },\n  "lead": { "email": "customer@example.com" }\n}')
-  const [res, setRes] = useState<TestFire | null>(null), [error, setError] = useState('')
-  const run = async () => {
-    setError(''); setRes(null)
-    try { setRes(await api.testFire(endpoint.id, JSON.parse(text))) } catch (e) { setError(e instanceof SyntaxError ? 'That is not valid JSON' : errorText(e)) }
+function TestDialog({ endpoint, sample, onSample, stage, points, onClose }: { endpoint: Endpoint; sample: string; onSample: (s: string) => void; stage: string; points: string; onClose: () => void }) {
+  const [res, setRes] = useState<TestFire | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const run = async (e: FormEvent) => {
+    e.preventDefault(); setError(''); setRes(null)
+    const payload = readSample(sample)
+    if (!payload) return setError('This is not valid JSON. Check for a missing quote or comma.')
+    setBusy(true)
+    try { setRes(await api.testFire(endpoint.id, payload)) } catch (x) { setError(errorText(x)) } finally { setBusy(false) }
   }
-  return <Dialog title={`Test ${endpoint.name || 'webhook'}`} wide onClose={onClose}>
-    <p className="muted">Paste a sample of what your system would send. Nothing is sent or changed.</p>
-    <textarea rows={8} className="mono" value={text} onChange={(e) => setText(e.target.value)} />
-    <div className="actions"><button className="btn primary" onClick={() => void run()}>Run test</button></div>
+  const who = res && typeof res.member === 'object' ? res.member : null, ch = res?.change
+  return <Dialog title={`Test ${endpoint.name || 'webhook'}`} onClose={onClose}><form onSubmit={(e) => void run(e)}>
+    <Field label="Example from your system" hint="Use the email or ID of a real customer of yours. This is only a check: nothing is sent and no pass changes."><textarea rows={8} className="mono" spellCheck={false} value={sample} onChange={(e) => { onSample(e.target.value); setRes(null) }} /></Field>
     <ErrorNote>{error}</ErrorNote>
-    {res && <div className="test-result">
-      {!res.matched_rule ? <p>No rule matched this payload.</p>
-        : !res.member || typeof res.member === 'string' ? <p>Rule <b>{res.matched_rule}</b> matched, but {res.reason === 'no_member' ? 'no customer was found' : `could not build an update (${res.reason})`}.</p>
-          : <ul className="how">
-            <li>Rule <b>{res.matched_rule}</b> matched</li>
-            <li>Customer: <b>{res.member.name}</b> ({res.member.email})</li>
-            <li>Change: {res.change?.kind === 'level' ? `set status to ${res.change.level}` : res.change?.kind === 'none' ? 'message only' : `${res.change?.kind} ${res.change?.value}`}</li>
-            {res.message && <li>Message: &ldquo;{res.message}&rdquo;</li>}
-            <li>Would notify: <Tag tone={res.would_fire ? 'good' : 'warn'}>{res.would_fire ? 'yes' : `no (${res.notified_today}/${res.cap} used today)`}</Tag></li>
-          </ul>}
+    {res && <div className="test-result" role="status">
+      {!res.matched_rule ? <p><b>No rule would run.</b> None of your rules that are on match this example.</p>
+        : res.reason === 'no_member' ? <p><b>{res.matched_rule}</b> would run, but no customer matches. Check that they are in your Customers tab.</p>
+          : !who ? <p><b>{res.matched_rule}</b> would run, but cannot change the pass: {NOT_BUILT[res.reason ?? ''] ?? res.detail ?? res.reason}.</p>
+            : <ul className="how"><li>Rule: <b>{res.matched_rule}</b></li><li>Customer: <b>{who.name}</b> ({who.email})</li>
+              <li>Pass: {ch?.kind === 'level' ? <>{stage} becomes <b>{ch.level}</b></> : ch?.kind === 'set' ? <>{points} becomes <b>{ch.value}</b></> : ch?.kind === 'add' ? <><b>{ch.value}</b> added to {points}</> : 'no change'}</li>
+              {res.message && <li>Message: {res.message}</li>}
+              <li>{res.would_fire ? <Tag tone="good">Would notify</Tag> : !res.notify ? <Tag>Quiet, the rule does not notify</Tag> : (res.notified_today ?? 0) >= (res.cap ?? 3) ? <Tag tone="warn">Limit reached, {res.notified_today} of {res.cap} today</Tag> : !res.on_phone ? <Tag tone="warn">No notification, they have not added the pass yet</Tag> : <Tag tone="warn">Their notifications are off</Tag>}</li></ul>}
     </div>}
-  </Dialog>
+    <div className="actions"><button type="button" className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={busy}>{busy ? 'Checking...' : 'Run test'}</button></div>
+  </form></Dialog>
 }
+
+function NameDialog({ endpoint, onSave, onClose }: { endpoint?: Endpoint; onSave: (name: string) => Promise<void>; onClose: () => void }) {
+  const [name, setName] = useState(endpoint?.name ?? ''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  return <Dialog title={endpoint ? 'Rename webhook' : 'Add a webhook'} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); setBusy(true); try { await onSave(name.trim()) } catch (x) { setError(errorText(x)); setBusy(false) } }}>
+    <Field label="Name" hint="The system it connects to, so you can tell them apart."><input required maxLength={80} placeholder="Salesforce" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+    <ErrorNote>{error}</ErrorNote>
+    <div className="actions"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !name.trim()}>{endpoint ? 'Save' : 'Add webhook'}</button></div>
+  </form></Dialog>
+}
+
+type Open = { kind: 'rule'; ep: Endpoint; rule?: Rule } | { kind: 'test' | 'secret' | 'rename'; ep: Endpoint } | { kind: 'add' } | { kind: 'delete'; what: string; note: string; run: () => Promise<unknown> }
 
 export default function AutomationsPage() {
   const [data, setData] = useState<Automations | null>(null), [error, setError] = useState('')
-  const [editing, setEditing] = useState<{ endpoint: Endpoint; rule?: Rule } | null>(null)
-  const [testing, setTesting] = useState<Endpoint | null>(null)
-  const [reveal, setReveal] = useState<Endpoint | null>(null)
-  const [cap, setCap] = useState(3)
+  const [open, setOpen] = useState<Open | null>(null), [busy, setBusy] = useState(false)
+  const [cap, setCap] = useState(''), [samples, setSamples] = useState<Record<number, string>>({})
 
-  const load = () => api.automations().then((d) => { setData(d); setCap(d.settings.notify_cap) }).catch((e) => setError(errorText(e)))
-  useEffect(() => { void load() }, [])
-  const run = async (f: () => Promise<unknown>) => { setError(''); try { await f(); await load() } catch (e) { setError(errorText(e)) } }
-
-  const addEndpoint = () => run(async () => { const ep = await api.createEndpoint({ name: 'New webhook' }); setReveal(ep) })
-  const saveRule = (endpoint: Endpoint, existing?: Rule) => async (config: RuleConfig, name: string) => {
-    if (existing) await api.updateRule(existing.id, { name: name || existing.name, config })
-    else await api.createRule(endpoint.id, { name: name || 'Rule', config })
-    setEditing(null); await load()
-  }
+  const load = async () => { const d = await api.automations(); setData(d); setCap(String(d.settings.notify_cap)) }
+  useEffect(() => { load().catch((e) => setError(errorText(e))) }, [])
+  const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(''); try { await f(); await load() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
+  const close = () => setOpen(null)
 
   if (!data) return <main className="page"><h1>Automations</h1><ErrorNote>{error}</ErrorNote>{!error && <p className="muted" aria-busy="true">Loading...</p>}</main>
-  const cat = data.catalog
+  const cat = data.catalog, limit = data.settings.notify_cap
+  const change = (ep: Endpoint, patch: Partial<EndpointIn>) => api.updateEndpoint(ep.id, { name: ep.name, enabled: ep.enabled, reject_on_limit: ep.reject_on_limit, idempotency_path: ep.idempotency_path, ...patch })
+  const sampleFor = (ep: Endpoint) => ({ sample: samples[ep.id] ?? EXAMPLE, onSample: (s: string) => setSamples({ ...samples, [ep.id]: s }) })
 
   return <main className="page">
-    <h1>Automations</h1>
-    <p className="lead">Give your CRM, Salesforce or n8n a webhook. When a status changes, we update the right customer's pass and, if you want, notify them.</p>
+    <div className="page-head"><h1>Automations</h1>{!!data.endpoints.length && <button className="btn primary" onClick={() => setOpen({ kind: 'add' })}><Plus size={16} />Add webhook</button>}</div>
+    <p className="lead">Update a customer's pass by itself when something changes in your CRM or n8n.</p>
+    <ol className="how-steps">
+      <li><i>1</i><b>Your system calls us</b><p>A deal changes status, so your CRM or n8n sends the details to your webhook.</p></li>
+      <li><i>2</i><b>A rule decides what to do</b><p>You choose what to look for, which customer it is and what should change.</p></li>
+      <li><i>3</i><b>Their pass updates</b><p>That one customer's pass changes and, if you want, their phone shows a notification.</p></li>
+    </ol>
+    <p className="info-note"><b>We match customers by email.</b> When someone scans your QR code, your sign-up page asks for their email, so your system can use that same email to update their pass. If they may use a different email in your CRM, create their pass link with your own customer ID instead, using the sign-up address under Connection details.</p>
+    {!cat.published && <p className="warn-note">Publish your pass in Design studio before you add rules, so there is a pass to update.</p>}
     <ErrorNote>{error}</ErrorNote>
 
-    <div className="info-note">
-      <b>How to tie a pass to a customer.</b> For updates that are specific to one customer on a trigger (e.g. "deal approved"), you must capture who they are <b>when they sign up</b> — call the provisioning URL below as they apply, store the ID you send, and send them to the install link it returns. A single shared QR code can't do this: everyone who scans it is anonymous, so a later status change has no one to land on. A shared QR is only for building an open, newsletter-style list where you don't need to know who's who.
-    </div>
-
-    {!cat.published && <p className="warn-note">Publish your pass design first so updates have somewhere to land.</p>}
-
-    <section className="panel">
-      <h2>Notifications per pass</h2>
-      <p className="muted">Most notifying pushes one pass can get in 24 hours. Over this, updates still apply but go in quietly.</p>
-      <div className="cond-row">
-        <input type="number" min={1} max={10} value={cap} onChange={(e) => setCap(Number(e.target.value))} />
-        <button className="btn primary" onClick={() => void run(() => api.setNotifyCap(cap))}>Save</button>
-        {cap > data.settings.google_ceiling && <Tag tone="warn">Above {data.settings.google_ceiling}: Google may bounce the extra ones on Android</Tag>}
-      </div>
-    </section>
-
-    <div className="section-head"><h2>Webhooks</h2><button className="btn primary" onClick={() => void addEndpoint()}>Add webhook</button></div>
-    {!data.endpoints.length && <p className="muted">No webhooks yet. Add one to get a URL and secret for your system.</p>}
+    {!data.endpoints.length && <div className="empty stack"><div><b>No webhooks yet</b><p className="muted">A webhook is a private web address your system calls. Add one for each system you connect.</p></div><div><button className="btn primary" onClick={() => setOpen({ kind: 'add' })}><Plus size={16} />Add webhook</button></div></div>}
 
     {data.endpoints.map((ep) => {
       const rules = data.rules.filter((r) => r.endpoint_id === ep.id)
-      return <section key={ep.id} className="panel">
-        <header className="ep-head">
-          <span><b>{ep.name || 'Webhook'}</b> {!ep.enabled && <Tag tone="bad">off</Tag>} {ep.reject_on_limit ? <Tag>rejects over cap</Tag> : <Tag tone="warn">quiet over cap</Tag>}</span>
-          <span className="row-actions">
-            <Switch label="On" checked={ep.enabled} onChange={(enabled) => void run(() => api.updateEndpoint(ep.id, { name: ep.name, enabled, reject_on_limit: ep.reject_on_limit, idempotency_path: ep.idempotency_path }))} />
-            <button className="btn" onClick={() => setTesting(ep)}>Test</button>
-            <button className="btn" onClick={() => setReveal(ep)}>Secret</button>
-            <button className="btn quiet" onClick={() => void run(() => api.deleteEndpoint(ep.id))}>Delete</button>
-          </span>
+      return <section key={ep.id} className="panel" aria-label={ep.name}>
+        <header className="hook-head">
+          <div><h2>{ep.name || 'Webhook'}</h2><small>{ep.last_called_at ? `Last called ${day(ep.last_called_at)}` : 'Not called yet'}</small></div>
+          <div className="hook-tools"><Switch label={ep.enabled ? 'On' : 'Off'} checked={ep.enabled} onChange={(enabled) => void run(() => change(ep, { enabled }))} />
+            <button className="btn" disabled={!rules.length} onClick={() => setOpen({ kind: 'test', ep })}>Test</button><button className="btn primary" disabled={!cat.published} onClick={() => setOpen({ kind: 'rule', ep })}><Plus size={16} />Add rule</button></div>
         </header>
-        <Field label="Update URL" hint="Your CRM posts status changes here; the rules below decide what happens.">
-          <div className="copy-line"><code>{ep.url}</code><CopyButton text={ep.url} label="Copy URL" /></div>
-        </Field>
-        <Field label="Provisioning URL" hint="Call this when a lead signs up (POST { external_id, email, first_name }); it returns install_url, the customer's personal pass link to redirect them to.">
-          <div className="copy-line"><code>{ep.url}/member</code><CopyButton text={`${ep.url}/member`} label="Copy URL" /></div>
-        </Field>
-        <label className="inline"><Switch label="Reject when over the daily cap (so your workflow sees it did not fire)" checked={ep.reject_on_limit} onChange={(reject_on_limit) => void run(() => api.updateEndpoint(ep.id, { name: ep.name, enabled: ep.enabled, reject_on_limit, idempotency_path: ep.idempotency_path }))} /></label>
+        {!rules.length ? <p className="muted">No rules yet, so calls to this webhook change nothing.</p> : <>
+          <ul className="rule-list">{rules.map((r) => { const gone = lost(r.config, cat); return <li key={r.id} data-off={!r.enabled || undefined}>
+            <div><b>{r.name || 'Rule'}</b><p>{sentence(r.config, cat)}</p>{!!gone.length && <Tag tone="bad">{gone.join(', ')} is no longer on your pass. Edit this rule</Tag>}</div>
+            <div className="hook-tools"><Switch label={r.enabled ? 'On' : 'Off'} checked={r.enabled} onChange={(enabled) => void run(() => api.updateRule(r.id, { name: r.name, position: r.position, enabled, config: r.config }))} />
+              <button className="btn" onClick={() => setOpen({ kind: 'rule', ep, rule: r })}>Edit</button><button className="btn quiet" onClick={() => setOpen({ kind: 'delete', what: r.name || 'this rule', note: 'It stops running straight away.', run: () => api.deleteRule(r.id) })}>Delete</button></div>
+          </li> })}</ul>
+          {rules.length > 1 && <small>Checked from top to bottom. Only the first rule that matches runs.</small>}
+        </>}
 
-        <div className="section-head"><h3>Rules</h3><button className="btn" disabled={!cat.published} onClick={() => setEditing({ endpoint: ep })}>Add rule</button></div>
-        {!rules.length ? <p className="muted">No rules. The webhook will accept calls but do nothing until you add one.</p>
-          : <ul className="rule-list">{rules.map((r) => <li key={r.id}>
-            <span><b>{r.name}</b> {!r.enabled && <Tag tone="bad">off</Tag>} <small className="muted">{r.config.notify ? 'notifies' : 'quiet'}{r.config.change.kind !== 'none' ? `, ${r.config.change.kind}` : ''}</small></span>
-            <span className="row-actions"><button className="btn quiet" onClick={() => setEditing({ endpoint: ep, rule: r })}>Edit</button><button className="btn quiet" onClick={() => void run(() => api.deleteRule(r.id))}>Delete</button></span>
-          </li>)}</ul>}
+        <details className="connect" open={!ep.last_called_at || undefined}><summary>Connection details</summary><div>
+          <div className="field"><span>Update address</span><small>Your system sends a POST here when something changes.</small><div className="copy-line"><code>{ep.url}</code><CopyButton text={ep.url} label="Copy" /></div></div>
+          <div className="field"><span>Sign-up address</span><small>Send a POST here when someone signs up. It answers with install_url, their own pass link. Send them to it.</small><div className="copy-line"><code>{ep.url}/member</code><CopyButton text={`${ep.url}/member`} label="Copy" /></div>
+            <pre>{'{ "external_id": "their ID in your CRM", "email": "jordan@example.com", "first_name": "Jordan" }'}</pre></div>
+          <div className="field"><span>Secret</span><small>Both addresses need this header: Authorization: Bearer your-secret</small><div><button className="btn" onClick={() => setOpen({ kind: 'secret', ep })}>Get a new secret</button></div></div>
+          <Switch label={`Refuse the call when a pass already had ${limit} notifications in 24 hours`} checked={ep.reject_on_limit} onChange={(reject_on_limit) => void run(() => change(ep, { reject_on_limit }))} />
+          <small>{ep.reject_on_limit ? 'Nothing changes and your system gets error 429, so it knows.' : 'The pass still updates, but the customer is not notified.'}</small>
+          <div className="actions start"><button className="btn" onClick={() => setOpen({ kind: 'rename', ep })}>Rename</button><button className="btn quiet" onClick={() => setOpen({ kind: 'delete', what: ep.name || 'this webhook', note: `Its address stops working and its rules (${rules.length}) are deleted too.`, run: () => api.deleteEndpoint(ep.id) })}>Delete webhook</button></div>
+        </div></details>
       </section>
     })}
 
-    {editing && <RuleEditor cat={cat} rule={editing.rule?.config ?? BLANK} onClose={() => setEditing(null)} onSave={saveRule(editing.endpoint, editing.rule)} />}
-    {testing && <TestDialog endpoint={testing} onClose={() => setTesting(null)} />}
-    {reveal && <Dialog title="Webhook secret" onClose={() => setReveal(null)}>
-      {reveal.secret ? <>
-        <p>Put this in your sender, as a bearer token <code>Authorization: Bearer …</code> or to sign the body (HMAC-SHA256, header <code>X-Signature: sha256=…</code>).</p>
-        <div className="copy-line"><code className="secret">{reveal.secret}</code><CopyButton text={reveal.secret} label="Copy secret" /></div>
-        <p className="muted">This is the only time it is shown. You can rotate it later if it leaks.</p>
-      </> : <>
-        <p>The secret is shown only once, when created. If you have lost it, rotate to get a new one (the old one stops working).</p>
-        <button className="btn primary" onClick={() => void run(async () => { const ep = await api.rotateSecret(reveal.id); setReveal(ep) })}>Rotate secret</button>
-      </>}
+    <section className="panel"><div><h2>Notification limit</h2><p className="muted">The most notifications one pass can get in 24 hours. Google allows {data.settings.google_ceiling}.</p></div>
+      <form className="cap-row" onSubmit={(e) => { e.preventDefault(); void run(() => api.setNotifyCap(Number(cap))) }}><input type="number" required min={1} max={10} aria-label="Notifications per pass in 24 hours" value={cap} onChange={(e) => setCap(e.target.value)} /><button className="btn" disabled={busy || cap === String(limit)}>Save</button>
+        {Number(cap) > data.settings.google_ceiling && <Tag tone="warn">Google may drop the extra ones</Tag>}</form></section>
+
+    {open?.kind === 'rule' && <RuleEditor cat={cat} rule={open.rule} {...sampleFor(open.ep)} onClose={close} onSave={async (name, config) => {
+      if (open.rule) await api.updateRule(open.rule.id, { name, position: open.rule.position, enabled: open.rule.enabled, config })
+      else await api.createRule(open.ep.id, { name, config })
+      close(); await load()
+    }} />}
+    {open?.kind === 'test' && <TestDialog endpoint={open.ep} {...sampleFor(open.ep)} stage={cat.level_label} points={cat.points_label} onClose={close} />}
+    {open?.kind === 'add' && <NameDialog onClose={close} onSave={async (name) => { const ep = await api.createEndpoint({ name }); setOpen({ kind: 'secret', ep }); await load() }} />}
+    {open?.kind === 'rename' && <NameDialog endpoint={open.ep} onClose={close} onSave={async (name) => { await change(open.ep, { name }); close(); await load() }} />}
+    {open?.kind === 'delete' && <Dialog title={`Delete ${open.what}?`} onClose={close}><p>{open.note} This cannot be undone.</p><div className="actions"><button className="btn" onClick={close}>Cancel</button><button className="btn danger" disabled={busy} onClick={() => void run(open.run).then(close)}>Delete</button></div></Dialog>}
+    {open?.kind === 'secret' && <Dialog title={open.ep.secret ? 'Copy your secret' : 'Get a new secret?'} onClose={close}>{open.ep.secret ? <>
+      <p>Put this in the system that calls the webhook, as the header <code>Authorization: Bearer</code> followed by the secret. We only show it once.</p>
+      <div className="copy-line"><code className="mono">{open.ep.secret}</code><CopyButton text={open.ep.secret} label="Copy" /></div>
+      <div className="actions"><button className="btn primary" onClick={close}>Done</button></div>
+    </> : <><p>We cannot show the old secret again. A new one replaces it, and your system cannot call this webhook until you put the new one in.</p><ErrorNote>{error}</ErrorNote>
+      <div className="actions"><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => setOpen({ kind: 'secret', ep: await api.rotateSecret(open.ep.id) }))}>Get a new secret</button></div></>}
     </Dialog>}
   </main>
 }

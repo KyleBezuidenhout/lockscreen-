@@ -28,7 +28,7 @@ export const LockCard = ({ title, message, link }: { title: string; message: str
 export const Checks = ({ errors, warns }: { errors: UpdatePlan['checks']; warns: UpdatePlan['checks'] }) => !!(errors.length + warns.length) && <ul className="update-checks" role="status">{errors.map((c) => <li key={c.message} data-error>{c.message}</li>)}{warns.map((c) => <li key={c.message}><AlertTriangle size={14} />{c.message}</li>)}</ul>
 
 /** The message box, with buttons that fill in each person's own details. */
-export function MessageBox({ value, onChange, names }: { value: string; onChange: (v: string) => void; names: { level: string; points: string } }) {
+export function MessageBox({ value, onChange, names, fields = [] }: { value: string; onChange: (v: string) => void; names: { level: string; points: string }; fields?: string[] }) {
   const box = useRef<HTMLTextAreaElement>(null)
   const insert = (tag: string) => {
     const el = box.current, at = el?.selectionStart ?? value.length, end = el?.selectionEnd ?? at
@@ -37,7 +37,8 @@ export function MessageBox({ value, onChange, names }: { value: string; onChange
     onChange(next); requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tag.length + 2, at + tag.length + 2) })
   }
   return <div className="stack-s"><Field label="Message" hint={`${value.length} of 300. Under 120 is best for a lock screen.`}><textarea ref={box} rows={3} maxLength={300} value={value} onChange={(e) => onChange(e.target.value)} /></Field>
-    <div className="tags"><small>Fill in for each person</small>{TAGS.map(([t, n]) => <button type="button" key={t} onClick={() => insert(t)}>{n || (t === 'level' ? names.level : names.points)}</button>)}</div></div>
+    <div className="tags"><small>Fill in for each person</small>{TAGS.map(([t, n]) => <button type="button" key={t} onClick={() => insert(t)}>{n || (t === 'level' ? names.level : names.points)}</button>)}</div>
+    {!!fields.length && <div className="tags"><small>Fill in from what your system sends</small>{fields.map((f) => <button type="button" key={f} onClick={() => insert(`{${f}}`)}>{f}</button>)}</div>}</div>
 }
 
 /** Change progress, write the notification, see it, send it. The server fills in names and applies Google's limits. */

@@ -1,46 +1,62 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Analytics, type AnalyticsPreset } from '../api'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { api, type ActivityMetric, type Analytics, type AnalyticsPreset } from '../api'
 import { ErrorNote, errorText } from '../ui'
+import { Change, localDay } from './analyticsParts'
+
+const ActivityChart = lazy(() => import('./ActivityChart'))
 
 const PRESETS: [AnalyticsPreset, string][] = [['daily', 'Last 24 hours'], ['weekly', 'Last 7 days'], ['monthly', 'Last 30 days'], ['custom', 'Custom']]
-const today = () => new Date().toISOString().slice(0, 10)
-const weekAgo = () => new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)
-
 const REASON_LABELS: Record<string, string> = {
   sent: 'Notified', silent: 'Applied silently', applied: 'Applied', rate_limited: 'Over the daily cap',
   unsubscribed: 'Notifications off', pass_not_installed: 'Pass not on a phone', duplicate_message: 'Same message',
   no_member: 'No matching customer', no_rule_matched: 'No rule matched', invalid_update: 'Invalid update',
   bad_signature: 'Bad signature', endpoint_disabled: 'Webhook off', invalid_json: 'Bad JSON', delivery_failed: 'Delivery failed',
-  other: 'Other',
+  provisioned: 'Pass link created', other: 'Other',
 }
 
 function Tile({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return <div className="stat-tile"><span className="stat-value">{value}</span><span className="stat-label">{label}</span>{sub && <span className="stat-sub">{sub}</span>}</div>
 }
 
-function Bars({ data }: { data: Analytics['daily'] }) {
-  if (!data.length) return <p className="muted">No activity in this range yet.</p>
-  const max = Math.max(1, ...data.map((d) => Math.max(d.updates, d.notifications, d.webhooks_fired)))
-  return <div className="bars" role="img" aria-label="Daily activity">
-    {data.map((d) => <div key={d.date} className="bar-col" title={`${d.date}: ${d.updates} updates, ${d.notifications} notified, ${d.webhooks_fired} webhooks`}>
-      <div className="bar-stack">
-        <span className="abar b-updates" style={{ height: `${(d.updates / max) * 100}%` }} />
-        <span className="abar b-notify" style={{ height: `${(d.notifications / max) * 100}%` }} />
-        <span className="abar b-hook" style={{ height: `${(d.webhooks_fired / max) * 100}%` }} />
-      </div>
-      <small>{d.date.slice(5)}</small>
-    </div>)}
-  </div>
+const METRICS: { id: ActivityMetric; label: string; upIsGood: boolean; note: (a: Analytics['activity']) => string }[] = [
+  { id: 'updates', label: 'Updates made', upIsGood: true, note: (a) => `${a.silent_updates.toLocaleString()} sent silently` },
+  { id: 'notifications', label: 'Notifications sent', upIsGood: true, note: (a) => `${Math.round(a.notified_share * 100)}% of attempts` },
+  { id: 'suppressed', label: 'Notifications held back', upIsGood: false, note: () => 'Over the cap, off or repeated' },
+  { id: 'webhooks_fired', label: 'Webhooks fired', upIsGood: true, note: () => 'Calls that sent a notification' },
+]
+
+function Activity({ data }: { data: Analytics }) {
+  const [metric, setMetric] = useState<ActivityMetric>('updates')
+  const shown = METRICS.find((m) => m.id === metric)!
+  const total = (m: ActivityMetric) => m === 'webhooks_fired' ? data.webhooks.fired : data.activity[m]
+  return <section className="activity" aria-label="Activity">
+    <div className="metrics" role="group" aria-label="Choose what the chart shows">
+      {METRICS.map((m) => { const t = data.activity.trend[m.id]; return <button key={m.id} type="button" aria-pressed={m.id === metric} onClick={() => setMetric(m.id)}>
+        <span className="metric-name">{m.label}</span>
+        <span className="metric-value">{total(m.id).toLocaleString()}</span>
+        <span className="metric-change"><Change now={t.today} before={t.yesterday} upIsGood={m.upIsGood} /> <span>vs yesterday</span></span>
+        <small>{m.note(data.activity)}</small>
+      </button> })}
+    </div>
+    <div className="activity-body">
+      <div className="activity-head"><h3>{shown.label} per {data.unit}</h3><small>Today so far: {data.activity.trend[metric].today.toLocaleString()}. By this time yesterday: {data.activity.trend[metric].yesterday.toLocaleString()}.</small></div>
+      <Suspense fallback={<div className="plot-wait" aria-busy="true" />}><ActivityChart data={data} metric={metric} label={shown.label} upIsGood={shown.upIsGood} /></Suspense>
+    </div>
+  </section>
 }
 
 export default function Analytics() {
   const [preset, setPreset] = useState<AnalyticsPreset>('weekly')
-  const [start, setStart] = useState(weekAgo()), [end, setEnd] = useState(today())
+  const [start, setStart] = useState(localDay(-6)), [end, setEnd] = useState(localDay())
   const [data, setData] = useState<Analytics | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
 
+  const latest = useRef(0)
+
   const load = useCallback(async () => {
+    const mine = ++latest.current  // a slow answer for an earlier range must not replace a newer one
     setBusy(true); setError('')
-    try { setData(await api.analytics(preset, start, end)) } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
+    try { const d = await api.analytics(preset, start, end); if (mine === latest.current) setData(d) }
+    catch (e) { if (mine === latest.current) setError(errorText(e)) } finally { if (mine === latest.current) setBusy(false) }
   }, [preset, start, end])
   useEffect(() => { if (preset !== 'custom') void load() }, [preset, load])
 
@@ -54,13 +70,13 @@ export default function Analytics() {
       {preset === 'custom' && <span className="range-dates">
         <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} />
         <span className="muted">to</span>
-        <input type="date" value={end} min={start} max={today()} onChange={(e) => setEnd(e.target.value)} />
+        <input type="date" value={end} min={start} max={localDay()} onChange={(e) => setEnd(e.target.value)} />
         <button className="btn primary" disabled={busy} onClick={() => void load()}>Apply</button>
       </span>}
     </div>
 
     <ErrorNote>{error}</ErrorNote>
-    {!a ? <p className="muted" aria-busy="true">Loading...</p> : <>
+    {!a ? <p className="muted" aria-busy="true">Loading...</p> : <div className={`analytics${busy ? ' busy' : ''}`} aria-busy={busy}>
       <h2>Passes</h2>
       <div className="stat-row">
         <Tile label="Active passes (on a phone)" value={a.passes.active_with_users} />
@@ -70,12 +86,7 @@ export default function Analytics() {
       </div>
 
       <h2>Activity</h2>
-      <div className="stat-row">
-        <Tile label="Updates made" value={a.activity.updates} sub={`${a.activity.silent_updates} silent`} />
-        <Tile label="Notifications sent" value={a.activity.notifications} />
-        <Tile label="Notifications suppressed" value={a.activity.suppressed} sub="over cap / off / repeat" />
-        <Tile label="Notified share" value={`${Math.round(a.activity.notified_share * 100)}%`} sub="of attempts that fired" />
-      </div>
+      <Activity data={a} />
 
       <h2>Webhooks</h2>
       <div className="stat-row">
@@ -88,10 +99,6 @@ export default function Analytics() {
         <tbody>{Object.entries(a.webhooks.by_reason).sort((x, y) => y[1] - x[1]).map(([r, n]) =>
           <tr key={r}><td>{REASON_LABELS[r] ?? r}</td><td>{n}</td></tr>)}</tbody>
       </table>}
-
-      <h2>By day</h2>
-      <div className="legend"><span className="key b-updates">Updates</span><span className="key b-notify">Notified</span><span className="key b-hook">Webhooks fired</span></div>
-      <Bars data={a.daily} />
-    </>}
+    </div>}
   </main>
 }

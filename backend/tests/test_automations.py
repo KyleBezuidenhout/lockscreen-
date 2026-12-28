@@ -216,7 +216,38 @@ def test_analytics_counts_passes_activity_and_webhooks(shop):
     assert a["webhooks"]["by_reason"].get("sent") == 1
     assert a["webhooks"]["by_reason"].get("bad_signature") == 1
     assert a["webhooks"]["by_reason"].get("no_member") == 1
-    assert any(d["webhooks_fired"] >= 1 for d in a["daily"])
+    assert any(d["webhooks_fired"] >= 1 for d in a["series"])
+    assert len(a["series"]) == 30 and a["unit"] == "day"  # empty days are there too
+    assert sum(d["updates"] for d in a["series"]) == a["activity"]["updates"]
+
+
+def test_analytics_compares_today_with_yesterday_at_the_same_time(shop, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.db import SessionLocal
+    from app.models import PushJob, Store
+    from app.services import analytics
+    now = datetime(2026, 12, 28, 10, 30, tzinfo=timezone.utc)  # 12:30 in Johannesburg
+    monkeypatch.setattr(analytics, "utcnow", lambda: now)
+    with SessionLocal() as db:
+        store = db.query(Store).filter_by(name="Acme").one().id
+        db.query(PushJob).delete()
+        for hours in (1, 2, 12, 25, 26, 20):  # 12h ago is 00:30 today there; 20h ago is later than now yesterday
+            db.add(PushJob(store_id=store, member_ids=[], created_at=now - timedelta(hours=hours)))
+        db.commit()
+    a = shop.c.get("/api/analytics?preset=weekly&tz=Africa/Johannesburg").json()
+    assert a["activity"]["trend"]["updates"] == {"today": 3, "yesterday": 2, "change": 50}
+    assert a["activity"]["trend"]["notifications"]["change"] is None  # nothing to compare with
+    assert [(d["at"], d["updates"]) for d in a["series"]][-3:] == [("2026-12-26", 0), ("2026-12-27", 3), ("2026-12-28", 3)]
+    hours = shop.c.get("/api/analytics?preset=daily&tz=Africa/Johannesburg").json()
+    assert hours["unit"] == "hour" and len(hours["series"]) == 25 and sum(h["updates"] for h in hours["series"]) == 4
+    assert shop.c.get("/api/analytics?tz=Nowhere/Land").status_code == 422
+
+
+def test_a_provisioned_customer_is_not_a_fired_webhook(shop):
+    ep = shop.endpoint()
+    _provision(shop.c, ep["slug"], ep["secret"], {"external_id": "CRM-1"})
+    w = shop.c.get("/api/analytics").json()["webhooks"]
+    assert w["fired"] == 0 and w["by_reason"] == {"provisioned": 1}
 
 
 def test_analytics_custom_range_needs_dates(shop):
@@ -236,3 +267,26 @@ def test_test_fire_is_a_dry_run(shop):
     assert body["change"]["level"] == "Warming up" and body["would_fire"] is True
     # Nothing was sent or changed.
     assert shop.c.get(f"/api/members/{m['id']}").json()["tier"] == "Provisioning"
+
+
+def test_the_form_gets_the_live_pass_and_the_test_reads_like_the_real_message(shop):
+    cat = shop.c.get("/api/automations").json()["catalog"]
+    assert cat["design"]["program_name"] == "Deal status" and list(cat["design"]["tier_thresholds"]) == cat["levels"]
+    ep = shop.endpoint()
+    shop.rule(ep["id"])
+    shop.person(saved=False)
+    r = shop.c.post(f"/api/automations/endpoints/{ep['id']}/test", json={"payload": APPROVED}).json()
+    assert r["message"] == "Hi Nick, your deal is Warming up"
+    assert r["on_phone"] is False and r["would_fire"] is False  # nothing to notify until they add it
+    shop.person("ann@acme.example.com", "Ann")
+    r = shop.c.post(f"/api/automations/endpoints/{ep['id']}/test",
+                    json={"payload": {**APPROVED, "lead": {"email": "ann@acme.example.com"}}}).json()
+    assert r["on_phone"] and r["would_fire"]
+
+
+def test_true_and_false_match_the_way_json_writes_them():
+    from app.services.automations import RuleConfig, matches, render
+    cfg = RuleConfig.model_validate({"match": [{"path": "deal.won", "op": "equals", "value": "true"}],
+                                     "identify": {"path": "id"}, "notify": False, "change": {"kind": "add", "value": 1}})
+    assert matches(cfg, {"deal": {"won": True}}) and not matches(cfg, {"deal": {"won": False}})
+    assert render("{{deal.won}}", {"deal": {"won": True}}) == "true"

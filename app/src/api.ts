@@ -46,6 +46,7 @@ export type Layout = {
 export type Design = {
   brand_name: string; program_name: string; description: string; background_color: string; foreground_color: string; label_color: string
   balance_label: string; tier_label: string; tier_thresholds: Record<string, number>; logo_asset: string | null; icon_asset: string | null; layout: Layout
+  sample_points?: number  // preview only: show the pass at this many points
 }
 export type Check = { level: 'error' | 'warn'; message: string; block: string }
 export type Studio = { design: Design; has_draft: boolean; version: number; published_at: string | null; checks: Check[]; website: string; google: { available: boolean; live: boolean; error: string | null; installed: boolean }; google_check?: { confirmed: boolean; detail: string } | null; apple: { available: boolean } }
@@ -129,7 +130,7 @@ export const api = {
   deleteRule: (id: number) => call('DELETE', `/automations/rules/${id}`),
   testFire: (endpointId: number, payload: unknown) => call<TestFire>('POST', `/automations/endpoints/${endpointId}/test`, { payload }),
   analytics: (preset: AnalyticsPreset, start?: string, end?: string) =>
-    call<Analytics>('GET', `/analytics?preset=${preset}${preset === 'custom' ? `&start=${start}&end=${end}` : ''}`),
+    call<Analytics>('GET', `/analytics?preset=${preset}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}${preset === 'custom' ? `&start=${start}&end=${end}` : ''}`),
 }
 
 export const assetUrl = (name: string | null) => (name ? `/api/studio/assets/${name}` : null)
@@ -141,16 +142,17 @@ export type MatchCond = { path: string; op: string; value?: unknown }
 export type RuleConfig = { match: MatchCond[]; identify: { path: string; by: 'email' | 'external_id' | 'serial' }; change: { kind: 'none' | 'level' | 'set' | 'add'; level?: string; from_path?: string; map?: Record<string, string>; value?: number }; title: string; message: string; notify: boolean }
 export type Rule = { id: number; endpoint_id: number; name: string; position: number; enabled: boolean; config: RuleConfig }
 export type RuleIn = { name: string; position?: number; enabled?: boolean; config: RuleConfig }
-export type Catalog = { match_ops: [string, string][]; identify_by: [string, string][]; change_kinds: [string, string][]; levels: string[]; points_label: string; level_label: string; member_tokens: string[]; published: boolean }
+export type Catalog = { match_ops: [string, string][]; identify_by: [string, string][]; change_kinds: [string, string][]; levels: string[]; points_label: string; level_label: string; member_tokens: string[]; published: boolean; design: Design | null }
 export type Automations = { endpoints: Endpoint[]; rules: Rule[]; settings: { notify_cap: number; google_ceiling: number }; catalog: Catalog }
-export type TestFire = { matched_rule: string | null; member: { id: number; name: string; email: string } | string | null; reason?: string; change?: RuleConfig['change']; message?: string; notify?: boolean; would_fire?: boolean; notified_today?: number; cap?: number }
+export type TestFire = { matched_rule: string | null; member: { id: number; name: string; email: string } | string | null; reason?: string; detail?: string; on_phone?: boolean; change?: RuleConfig['change']; message?: string; notify?: boolean; would_fire?: boolean; notified_today?: number; cap?: number }
 
 // ---------------------------------------------------------------- analytics
 export type AnalyticsPreset = 'daily' | 'weekly' | 'monthly' | 'custom'
+export type ActivityMetric = 'updates' | 'notifications' | 'suppressed' | 'webhooks_fired'
 export type Analytics = {
   preset: string; range: { start: string; end: string }
   passes: { total: number; active_with_users: number; total_users: number; avg_users_per_pass: number }
-  activity: { updates: number; silent_updates: number; notifications: number; suppressed: number; notified_share: number }
+  activity: { updates: number; silent_updates: number; notifications: number; suppressed: number; notified_share: number; trend: Record<ActivityMetric, { today: number; yesterday: number; change: number | null }> }
   webhooks: { received: number; fired: number; failed: number; by_reason: Record<string, number> }
-  daily: { date: string; updates: number; notifications: number; webhooks_fired: number }[]
+  unit: 'hour' | 'day'; series: ({ at: string } & Record<ActivityMetric, number>)[]
 }

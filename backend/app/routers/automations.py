@@ -13,6 +13,9 @@ from ..db import get_db
 from ..models import Store, WebhookEndpoint, WebhookRule
 from ..security import decrypt, encrypt, new_webhook_secret
 from ..services import automations
+from ..services.pass_view import live_design
+from ..services.updates import notified_today, plan, store_cap
+from ..services.wallet import saved_member_ids
 from ..tenancy import get_template
 
 router = APIRouter(prefix="/api/automations", tags=["automations"], dependencies=[Depends(ready_workspace)])
@@ -95,6 +98,7 @@ def _catalog(db: Session, store: Store) -> dict:
         "levels": levels, "points_label": t.balance_label, "level_label": t.tier_label,
         "member_tokens": ["first_name", "name", "points", "level", "to_next", "since", "member_id"],
         "published": t.published_at is not None,
+        "design": live_design(t).model_dump() if t.published_at else None,  # so a rule can show the pass it changes
     }
 
 
@@ -203,11 +207,14 @@ def test_fire(endpoint_id: int, body: TestIn, store: Store = Depends(ready_works
             upd = automations.build_update(cfg, member, body.payload)
         except automations.BuildError as exc:
             return {"matched_rule": r.name, "member": member.display_name, "reason": str(exc)}
-        from ..services.updates import notified_today, store_cap
-        at = notified_today(db, [member.id])[member.id]
-        cap = store_cap(db, store.id)
+        saved = saved_member_ids(db, store.id)
+        look = plan(db, store, get_template(db, store.id), upd, [member], saved)
+        if wrong := next((x for x in look["checks"] if x["level"] == "error"), None):
+            return {"matched_rule": r.name, "member": member.display_name, "reason": "invalid_update", "detail": wrong["message"]}
+        at, cap = notified_today(db, [member.id])[member.id], store_cap(db, store.id)
+        on_phone = member.id in saved
         return {"matched_rule": r.name, "member": {"id": member.id, "name": member.display_name, "email": member.email},
-                "change": upd.change.model_dump(), "message": upd.message, "notify": upd.notify,
-                "would_fire": bool(upd.notify and at < cap and not member.updates_suppressed),
+                "change": upd.change.model_dump(), "message": look["sample"]["message"], "notify": upd.notify, "on_phone": on_phone,
+                "would_fire": bool(upd.notify and on_phone and at < cap and not member.updates_suppressed),
                 "notified_today": at, "cap": cap}
     return {"matched_rule": None, "member": None, "reason": "no_rule_matched"}

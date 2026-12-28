@@ -119,8 +119,13 @@ def render(template: str, payload: dict) -> str:
     normal send path to fill in afterwards."""
     def sub(m: re.Match) -> str:
         v = dig(payload, m.group(1))
-        return "" if v is None else str(v)
+        return "" if v is None else _text(v)
     return TOKEN.sub(sub, template).strip()
+
+
+def _text(v: Any) -> str:
+    """A value the way the sender's JSON shows it: true, not Python's True."""
+    return str(v).lower() if isinstance(v, bool) else str(v)
 
 
 def _passes(cond: MatchCond, payload: dict) -> bool:
@@ -130,7 +135,7 @@ def _passes(cond: MatchCond, payload: dict) -> bool:
     if cond.op == "missing":
         return actual is None
     if cond.op == "one_of":
-        return any(str(actual) == str(v) for v in cond.value)
+        return any(_text(actual) == _text(v) for v in cond.value)
     if cond.op == "contains":
         return actual is not None and str(cond.value).lower() in str(actual).lower()
     if cond.op in ("gt", "lt"):
@@ -139,7 +144,7 @@ def _passes(cond: MatchCond, payload: dict) -> bool:
         except (TypeError, ValueError):
             return False
         return a > b if cond.op == "gt" else a < b
-    equal = actual is not None and str(actual) == str(cond.value)
+    equal = actual is not None and _text(actual) == _text(cond.value)
     return equal if cond.op == "equals" else not equal
 
 
@@ -165,7 +170,7 @@ def build_update(cfg: RuleConfig, member: Member, payload: dict) -> UpdateIn:
     """Turn the matched rule into the same UpdateIn the studio sends."""
     c = cfg.change
     if c.kind == "level":
-        level = c.level or c.map.get(str(dig(payload, c.from_path)), "")
+        level = c.level or c.map.get(_text(dig(payload, c.from_path)), "")
         if not level:
             raise BuildError("no_level_match")  # the payload's status is not in the route map
         change = Change(kind="level", level=level)

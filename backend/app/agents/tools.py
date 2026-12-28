@@ -469,13 +469,14 @@ def send_update(update: UpdateIn, confirmation: str) -> str:
 
 def wallet_analytics(
     range: Annotated[Literal["daily", "weekly", "monthly", "custom"],
-                     Field(description="A rolling window (daily=24h, weekly=7d, monthly=30d) or 'custom' with dates.")] = "monthly",
+                     Field(description="daily=last 24 hours, weekly=7 days ending today, monthly=30 days ending today, or 'custom' with dates. Days are UTC.")] = "monthly",
     start: Annotated[str | None, Field(description="For 'custom': first day, like 2026-12-01.")] = None,
     end: Annotated[str | None, Field(description="For 'custom': last day (inclusive), like 2026-12-28.")] = None,
 ) -> str:
     """Read-only numbers for this business over a date range: active passes with users, total users,
     average users per pass, updates made, notifications sent vs suppressed, and inbound webhook results
-    (fired, failed, and a breakdown by reason). Same figures the studio Analytics page shows."""
+    (fired, failed, and a breakdown by reason). trend compares today so far with yesterday up to the same time.
+    The studio Analytics page counts the same way, but in the viewer's own time zone."""
     with desk() as k:
         try:
             s, e = analytics.resolve_range(range, start, end)

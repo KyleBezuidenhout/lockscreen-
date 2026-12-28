@@ -34,7 +34,7 @@ export const KIND_NAME: Record<string, string> = { text: 'Text', name: 'Customer
 export const SAMPLE = { name: 'Jordan Lee', id: '8f3a21c7' }
 const levelsUp = (d: Design) => Object.entries(d.tier_thresholds).sort((a, b) => a[1] - b[1])
 /** On the way to the top level, so a 0 to 100 scale previews as 80 and not 1,240. Same as sample_points in design.py. */
-export const samplePoints = (d: Design) => { const top = Math.max(...Object.values(d.tier_thresholds)); return top > 0 && top < 1240 ? Math.floor(top * 0.8) : 1240 }
+export const samplePoints = (d: Design) => { if (d.sample_points !== undefined) return d.sample_points; const top = Math.max(...Object.values(d.tier_thresholds)); return top > 0 && top < 1240 ? Math.floor(top * 0.8) : 1240 }
 const facts = (d: Design): Record<string, string> => {
   const points = samplePoints(d), next = levelsUp(d).find(([, min]) => min > points)
   return {

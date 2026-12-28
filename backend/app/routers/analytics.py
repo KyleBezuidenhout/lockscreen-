@@ -11,10 +11,11 @@ router = APIRouter(prefix="/api/analytics", tags=["analytics"], dependencies=[De
 
 
 @router.get("")
-def overview(preset: str = Query("monthly"), start: str | None = None, end: str | None = None,
+def overview(preset: str = Query("monthly"), start: str | None = None, end: str | None = None, tz: str = Query("UTC", max_length=64),
              store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     try:
-        s, e = analytics.resolve_range(preset, start, end)
+        where = analytics.zone(tz)
+        s, e = analytics.resolve_range(preset, start, end, where)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    return {"preset": preset, **analytics.summary(db, store.id, s, e)}
+    return {"preset": preset, **analytics.summary(db, store.id, s, e, where)}
