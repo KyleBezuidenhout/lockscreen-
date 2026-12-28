@@ -2,17 +2,19 @@
 and set their per-pass notify cap. The guided form is driven by the catalog this router returns, so
 every option the client picks maps to a value the engine already understands.
 """
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..auth import ready_workspace
 from ..config import get_settings
 from ..db import get_db
-from ..models import Store, WebhookEndpoint, WebhookRule
+from ..models import CrmEvent, CrmTarget, Store, WebhookEndpoint, WebhookRule
 from ..security import decrypt, encrypt, new_webhook_secret
-from ..services import automations
+from ..services import automations, crm
 from ..services.pass_view import live_design
 from ..services.updates import notified_today, plan, store_cap
 from ..services.wallet import saved_member_ids
@@ -38,6 +40,24 @@ class RuleIn(BaseModel):
 
 class SettingsIn(BaseModel):
     notify_cap: int = Field(ge=1, le=10)
+
+
+class CrmIn(BaseModel):
+    url: str = Field(max_length=2000)
+    enabled: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def plain_https(cls, v: str) -> str:
+        v = v.strip()
+        try:
+            u = urlparse(v)
+            ok = u.scheme == "https" and u.hostname and not u.username and u.port in (None, 443)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ValueError("Use the full address, starting with https://")
+        return v
 
 
 class TestIn(BaseModel):
@@ -110,7 +130,81 @@ def overview(store: Store = Depends(ready_workspace), db: Session = Depends(get_
                        .order_by(WebhookRule.endpoint_id, WebhookRule.position, WebhookRule.id)).all()
     return {"endpoints": [_endpoint_view(e) for e in eps], "rules": [_rule_view(r) for r in rules],
             "settings": {"notify_cap": store.notify_cap, "google_ceiling": 3},
-            "catalog": _catalog(db, store)}
+            "catalog": _catalog(db, store), "crm": _crm_view(db, crm.target_for(db, store.id))}
+
+
+# ---------------------------------------------------------------- telling their system who has a pass
+def _crm_view(db: Session, t: CrmTarget | None, *, secret: str | None = None) -> dict | None:
+    if t is None:
+        return None
+    out = {"url": decrypt(t.url_enc), "enabled": t.enabled, **crm.summary(db, t.store_id)}
+    return out | ({"secret": secret} if secret else {})
+
+
+def _own_crm(db: Session, store: Store) -> CrmTarget:
+    t = crm.target_for(db, store.id)
+    if t is None:
+        raise HTTPException(404, "Connect your CRM first")
+    return t
+
+
+@router.put("/crm")
+def save_crm(body: CrmIn, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    t, secret = crm.target_for(db, store.id), None
+    if t is None:
+        secret = new_webhook_secret()
+        t = CrmTarget(store_id=store.id, url_enc=encrypt(body.url), secret_enc=encrypt(secret), enabled=body.enabled)
+        db.add(t)
+        crm.connect(db, store.id)
+    else:
+        resumed = body.enabled and not t.enabled
+        t.url_enc, t.enabled = encrypt(body.url), body.enabled
+        db.flush()
+        if resumed:
+            crm.catch_up(db, store.id)
+    db.commit()
+    return _crm_view(db, t, secret=secret)
+
+
+@router.post("/crm/secret")
+def rotate_crm_secret(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    t, secret = _own_crm(db, store), new_webhook_secret()
+    t.secret_enc = encrypt(secret)
+    db.commit()
+    return _crm_view(db, t, secret=secret)
+
+
+@router.post("/crm/test")
+def test_crm(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    """Sends one made-up customer now and says how their system answered."""
+    error = crm.post(_own_crm(db, store), crm.sample())
+    return {"ok": not error, "error": error, "sent": crm.sample()}
+
+
+@router.post("/crm/send-all")
+def send_all_to_crm(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    if not _own_crm(db, store).enabled:
+        raise HTTPException(409, "Turn this on first")
+    n = crm.send_all(db, store.id)
+    db.commit()
+    return {"queued": n}
+
+
+@router.post("/crm/retry")
+def retry_crm(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    _own_crm(db, store)
+    n = crm.retry(db, store.id)
+    db.commit()
+    return {"queued": n}
+
+
+@router.delete("/crm")
+def delete_crm(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
+    t = _own_crm(db, store)
+    db.execute(delete(CrmEvent).where(CrmEvent.store_id == store.id, CrmEvent.status != "sent"))
+    db.delete(t)
+    db.commit()
+    return {"ok": True}
 
 
 @router.put("/settings")

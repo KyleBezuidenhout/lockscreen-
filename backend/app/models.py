@@ -106,6 +106,8 @@ class Member(Base):
     # Set when the holder uses the pass's own "stop updates" link. Pass content still refreshes on
     # demand; what stops is every notifying push (APNs signal and Google TEXT_AND_NOTIFY).
     updates_suppressed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the client's CRM was last told by services/crm.py. Null: never told anything.
+    crm_has_pass: Mapped[bool | None] = mapped_column(Boolean)
     source: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")  # manual | import | join
     # join: the customer ticked the box themselves. import: the client confirmed it for the whole file.
     consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -416,3 +418,29 @@ class WebhookRule(Base):
     config: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CrmTarget(Base):
+    """Where to tell a client's own system who has their pass (services/crm.py). One per client."""
+    __tablename__ = "crm_targets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), unique=True)
+    url_enc: Mapped[str] = mapped_column(Text)  # these addresses often carry a key, so it is kept like one
+    secret_enc: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CrmEvent(Base):
+    """One message to a client's system. The customer's details are read when it is sent, not stored here."""
+    __tablename__ = "crm_events"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_serial)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id"), index=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # pass.added | pass.removed
+    status: Mapped[str] = mapped_column(String(10), default="waiting", index=True)  # waiting | sent | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

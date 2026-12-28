@@ -128,6 +128,12 @@ export const api = {
   createRule: (endpointId: number, b: RuleIn) => call<Rule>('POST', `/automations/endpoints/${endpointId}/rules`, b),
   updateRule: (id: number, b: RuleIn) => call<Rule>('PUT', `/automations/rules/${id}`, b),
   deleteRule: (id: number) => call('DELETE', `/automations/rules/${id}`),
+  saveCrm: (url: string, enabled: boolean) => call<Crm>('PUT', '/automations/crm', { url, enabled }),
+  rotateCrmSecret: () => call<Crm>('POST', '/automations/crm/secret'),
+  testCrm: () => call<{ ok: boolean; error: string }>('POST', '/automations/crm/test'),
+  sendAllCrm: () => call<{ queued: number }>('POST', '/automations/crm/send-all'),
+  retryCrm: () => call<{ queued: number }>('POST', '/automations/crm/retry'),
+  deleteCrm: () => call('DELETE', '/automations/crm'),
   testFire: (endpointId: number, payload: unknown) => call<TestFire>('POST', `/automations/endpoints/${endpointId}/test`, { payload }),
   analytics: (preset: AnalyticsPreset, start?: string, end?: string) =>
     call<Analytics>('GET', `/analytics?preset=${preset}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}${preset === 'custom' ? `&start=${start}&end=${end}` : ''}`),
@@ -143,7 +149,8 @@ export type RuleConfig = { match: MatchCond[]; identify: { path: string; by: 'em
 export type Rule = { id: number; endpoint_id: number; name: string; position: number; enabled: boolean; config: RuleConfig }
 export type RuleIn = { name: string; position?: number; enabled?: boolean; config: RuleConfig }
 export type Catalog = { match_ops: [string, string][]; identify_by: [string, string][]; change_kinds: [string, string][]; levels: string[]; points_label: string; level_label: string; member_tokens: string[]; published: boolean; design: Design | null }
-export type Automations = { endpoints: Endpoint[]; rules: Rule[]; settings: { notify_cap: number; google_ceiling: number }; catalog: Catalog }
+export type Automations = { endpoints: Endpoint[]; rules: Rule[]; settings: { notify_cap: number; google_ceiling: number }; catalog: Catalog; crm: Crm | null }
+export type Crm = { url: string; enabled: boolean; waiting: number; failed: number; error: string; last_sent_at: string | null; have_pass: number; secret?: string }
 export type TestFire = { matched_rule: string | null; member: { id: number; name: string; email: string } | string | null; reason?: string; detail?: string; on_phone?: boolean; change?: RuleConfig['change']; message?: string; notify?: boolean; would_fire?: boolean; notified_today?: number; cap?: number }
 
 // ---------------------------------------------------------------- analytics

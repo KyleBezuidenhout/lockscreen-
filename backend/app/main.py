@@ -77,6 +77,7 @@ MIGRATIONS = (
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS last_note TEXT",
     "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS quiet_note TEXT",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS notify_cap INTEGER NOT NULL DEFAULT 3",
+    "ALTER TABLE members ADD COLUMN IF NOT EXISTS crm_has_pass BOOLEAN",
 )
 
 

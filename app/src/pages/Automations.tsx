@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { api, type Automations, type Endpoint, type EndpointIn, type Rule, type TestFire } from '../api'
 import { CopyButton, day, Dialog, ErrorNote, errorText, Field, Switch, Tag } from '../ui'
 import { EXAMPLE, lost, readSample, sentence } from './automationParts'
+import CrmPanel from './CrmPanel'
 import RuleEditor from './RuleEditor'
 
 const NOT_BUILT: Record<string, string> = {
@@ -103,6 +104,8 @@ export default function AutomationsPage() {
         </div></details>
       </section>
     })}
+
+    <CrmPanel crm={data.crm} onChange={load} />
 
     <section className="panel"><div><h2>Notification limit</h2><p className="muted">The most notifications one pass can get in 24 hours. Google allows {data.settings.google_ceiling}.</p></div>
       <form className="cap-row" onSubmit={(e) => { e.preventDefault(); void run(() => api.setNotifyCap(Number(cap))) }}><input type="number" required min={1} max={10} aria-label="Notifications per pass in 24 hours" value={cap} onChange={(e) => setCap(e.target.value)} /><button className="btn" disabled={busy || cap === String(limit)}>Save</button>

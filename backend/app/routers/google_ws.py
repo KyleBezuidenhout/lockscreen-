@@ -16,7 +16,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import GoogleCallbackNonce, WalletPass
 from ..security import check_google_callback_token
-from ..services import events
+from ..services import crm, events
 from ..services.google_callback import CallbackError, CallbackMessage, parse
 
 router = APIRouter(prefix="/google/v1", tags=["google-callbacks"])
@@ -86,6 +86,7 @@ def _apply(db: Session, raw: bytes, user_agent: str) -> int:
         events.record(db, platform="google", action="object_saved", outcome="confirmed", member_id=p.member_id,
                       data={"object_id": msg.object_id, "user_agent": user_agent[:100]},
                       detail=f"Holder saved the pass to Google Wallet ({trust})")
+    crm.changed(db, p.member_id)
     db.commit()
     return 200
 

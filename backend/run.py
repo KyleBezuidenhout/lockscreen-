@@ -10,7 +10,8 @@ import os
 import uvicorn
 
 from app import load_copy
-from app.main import admin_app, public_app
+from app.main import admin_app, init_db, public_app
+from app.services import crm
 
 
 async def main() -> None:
@@ -26,4 +27,6 @@ async def main() -> None:
 
 if __name__ == "__main__":
     load_copy.run()
+    init_db()
+    crm.start()
     asyncio.run(main())

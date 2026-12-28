@@ -209,11 +209,13 @@ def sync(db: Session, member_id: int, *, job_id: int | None = None, message: str
          link: dict | None = None, allow_notify: bool = True, create: bool = False) -> dict:
     """Bring one customer's pass up to date from committed data, and notify if asked.
     `create` makes the pass when there is none yet: only for someone who is adding it right now."""
+    from . import crm
     from .updates import notified_today, store_cap
     out = {"updated": False, "notified": False, "has_users": None, "why": "", "save_url": None, "serial": None, "error": ""}
 
     def done(outcome: str, action: str, detail: str) -> dict:
         events.record(db, platform=PLATFORM, action=action, outcome=outcome, member_id=member_id, job_id=job_id, detail=detail)
+        crm.changed(db, member_id)
         db.commit()
         return out
 
@@ -294,6 +296,7 @@ def sync(db: Session, member_id: int, *, job_id: int | None = None, message: str
                       detail={"off": "They turned notifications off, so the message is only inside the pass",
                               "limit": "They already had today's notifications, so the message is only inside the pass",
                               "repeat": "This is the message they already have, so phones would not show it again"}[why])
+    crm.changed(db, member_id)
     db.commit()
     return out
 
@@ -307,6 +310,8 @@ def refresh(db: Session, member_id: int) -> bool | None:
     res = client().call("GET", f"/api/passes/{p.identifier}")
     if res.ok:
         _note_state(p, res.data)
+        from . import crm
+        crm.changed(db, member_id)
     db.commit()
     return p.google_has_users
 

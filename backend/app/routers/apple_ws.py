@@ -10,7 +10,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import AppleDevice, AppleRegistration, Member, WalletPass
 from ..security import check_apple_auth, device_library_hash, encrypt
-from ..services import events
+from ..services import crm, events
 from ..services.apple_pass import build_pkpass
 from ..services.pass_view import build_pass_view
 
@@ -55,6 +55,7 @@ def register_device(device_library_id: str, pass_type_id: str, serial: str, payl
         events.record(db, platform="apple", action="device_registered", outcome="confirmed", member_id=p.member_id,
                       data={"device_id": device.id},
                       detail=f"Device #{device.id} registered for updates (pass is installed in Apple Wallet)")
+    crm.changed(db, p.member_id)
     db.commit()
     return Response(status_code=status)
 
@@ -96,6 +97,7 @@ def unregister_device(device_library_id: str, pass_type_id: str, serial: str,
                           data={"device_id": device.id}, detail=f"Device #{device.id} removed the pass")
         if not db.execute(select(AppleRegistration).where(AppleRegistration.device_id == device.id)).first():
             db.delete(device)
+        crm.changed(db, p.member_id)
         db.commit()
     return Response(status_code=200)
 

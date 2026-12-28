@@ -61,10 +61,12 @@ def get_pass(db: Session, member_id: int, platform: str) -> WalletPass | None:
                                                WalletPass.platform == platform)).scalar_one_or_none()
 
 
-def saved_member_ids(db: Session, store_id: int) -> set[int]:
+def saved_member_ids(db: Session, store_id: int, member_id: int | None = None) -> set[int]:
     """Customers Google or Apple has told us hold the pass right now."""
     q = select(WalletPass.member_id).join(Member, Member.id == WalletPass.member_id).where(
         Member.store_id == store_id, (WalletPass.platform == walletwallet.PLATFORM) == walletwallet.on())
+    if member_id is not None:
+        q = q.where(Member.id == member_id)
     google = q.where(WalletPass.google_has_users.is_(True), WalletPass.google_removed_at.is_(None))
     apple = q.where(select(AppleRegistration.id).where(AppleRegistration.pass_id == WalletPass.id).exists())
     return set(db.scalars(google)) | set(db.scalars(apple))
@@ -240,6 +242,8 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
     if "hasUsers" in res.data:
         p.google_has_users = bool(res.data["hasUsers"])
     out["has_users"] = p.google_has_users
+    from . import crm
+    crm.changed(db, member_id)
     db.commit()
 
     balance_changed = previous is not None and previous != view.balance
@@ -300,6 +304,8 @@ def refresh_google_install_state(db: Session, member_id: int) -> bool | None:
     res = google_client().get_object(member.serial_number)
     if res.ok:
         p.google_has_users = bool(res.data.get("hasUsers"))
+        from . import crm
+        crm.changed(db, member_id)
         db.commit()
     return p.google_has_users
 
@@ -360,6 +366,8 @@ def apple_signal(db: Session, member_id: int, *, job_id: int | None = None) -> d
                           detail=f"APNs rejected push for device #{device.id}: HTTP {res.status} {res.reason}")
             if res.token_dead:
                 db.delete(reg)
+                from . import crm
+                crm.changed(db, member_id)
                 events.record(db, platform="apple", action="unregister", outcome="info", member_id=member_id,
                               job_id=job_id, detail=f"Removed dead push token registration for device #{device.id}")
         db.commit()
