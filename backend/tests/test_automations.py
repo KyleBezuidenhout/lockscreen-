@@ -159,6 +159,46 @@ def test_invalid_rule_config_is_refused_on_save(shop):
     assert r.status_code == 422
 
 
+def _provision(c, slug, secret, body):
+    return c.post(f"/hook/{slug}/member", content=_dump(body), headers={"Content-Type": "application/json",
+                                                                        "Authorization": f"Bearer {secret}"})
+
+
+def test_provision_creates_member_and_returns_install_link(shop):
+    ep = shop.endpoint()
+    r = _provision(shop.c, ep["slug"], ep["secret"], {"external_id": "CRM-77", "email": "lead@acme.example.com", "first_name": "Dana"})
+    assert r.status_code == 201, r.text
+    j = r.json()
+    assert j["created"] is True and j["external_id"] == "CRM-77" and f"/join/{j['serial']}" in j["install_url"]
+    # The customer now exists on the platform and carries the CRM id.
+    found = next(m for m in shop.c.get("/api/members").json() if m["id"] == j["member_id"])
+    assert found["name"] == "Dana"
+
+
+def test_provision_is_idempotent_on_crm_id(shop):
+    ep = shop.endpoint()
+    first = _provision(shop.c, ep["slug"], ep["secret"], {"external_id": "CRM-9", "email": "a@acme.example.com"}).json()
+    again = _provision(shop.c, ep["slug"], ep["secret"], {"external_id": "CRM-9", "email": "a@acme.example.com"})
+    assert again.status_code == 200 and again.json()["created"] is False
+    assert again.json()["member_id"] == first["member_id"] and again.json()["serial"] == first["serial"]
+
+
+def test_provisioned_member_is_found_by_a_later_update(shop):
+    ep = shop.endpoint()
+    prov = _provision(shop.c, ep["slug"], ep["secret"], {"external_id": "CRM-5", "first_name": "Sam"}).json()
+    shop.rule(ep["id"], match=[{"path": "deal.status", "op": "equals", "value": "Approved"}],
+              identify={"path": "crm.id", "by": "external_id"})
+    res = shop.c.post(f"/api/automations/endpoints/{ep['id']}/test",
+                      json={"payload": {"deal": {"status": "Approved"}, "crm": {"id": "CRM-5"}}}).json()
+    assert res["member"]["id"] == prov["member_id"]
+
+
+def test_provision_needs_a_key_and_a_good_secret(shop):
+    ep = shop.endpoint()
+    assert _provision(shop.c, ep["slug"], ep["secret"], {"first_name": "No Key"}).status_code == 422
+    assert _provision(shop.c, ep["slug"], "whsec_wrong", {"external_id": "X"}).status_code == 401
+
+
 def test_analytics_counts_passes_activity_and_webhooks(shop):
     m, _ = shop.person()
     ep = shop.endpoint()

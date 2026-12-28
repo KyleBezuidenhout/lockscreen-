@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import DeliveryEvent, Member, PushJob, Store, WebhookEndpoint, WebhookRule, utcnow
@@ -297,3 +298,36 @@ def _read_job(db: Session, job: PushJob, member_id: int, rule: str, *, already: 
 
 def digest_key(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()[:40]
+
+
+# ---------------------------------------------------------------- provisioning (create member, get link)
+def provision_member(db: Session, store: Store, *, external_id: str | None, email: str | None,
+                     first_name: str, last_name: str) -> tuple[Member, bool]:
+    """Find or create the member a CRM is about, so the same submit twice does not make two. Matches on
+    the CRM id first, then email. Returns (member, created)."""
+    email = (email or "").strip().lower() or None
+    external_id = (external_id or "").strip() or None
+    existing = None
+    if external_id:
+        existing = db.scalar(select(Member).where(Member.store_id == store.id,
+                                                  Member.external_customer_id == external_id).limit(1))
+    if existing is None and email:
+        existing = db.scalar(select(Member).where(Member.store_id == store.id,
+                                                  func.lower(Member.email) == email).limit(1))
+    if existing is not None:
+        # Fill in anything the first call left blank, without overwriting what is already there.
+        existing.external_customer_id = existing.external_customer_id or external_id
+        existing.email = existing.email or email
+        existing.first_name = existing.first_name or first_name
+        existing.last_name = existing.last_name or last_name
+        db.commit()
+        return existing, False
+    m = Member(store_id=store.id, email=email, first_name=first_name, last_name=last_name,
+               external_customer_id=external_id, source="api", consented_at=utcnow())
+    db.add(m)
+    try:
+        db.commit()
+    except IntegrityError:  # a race on the (store_id, email) unique: the other writer won
+        db.rollback()
+        return db.scalar(select(Member).where(Member.store_id == store.id, func.lower(Member.email) == email).limit(1)), False
+    return m, True

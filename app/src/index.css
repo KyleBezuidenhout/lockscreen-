@@ -143,3 +143,5 @@ textarea.mono, code.secret { font-family: ui-monospace, Menlo, monospace; }
 .abar { flex: 1; min-height: 2px; border-radius: 3px 3px 0 0; }
 .abar.b-updates { background: #3b53e0; } .abar.b-notify { background: #1f9d6b; } .abar.b-hook { background: #e08a1f; }
 .bar-col small { color: var(--soft); font-size: 10px; white-space: nowrap; }
+
+.info-note { padding: 12px 15px; border-radius: 10px; background: var(--accent-soft); border: 1px solid #c3cbf2; color: #2a3156; font-size: 14px; line-height: 1.5; }

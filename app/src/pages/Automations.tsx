@@ -141,6 +141,10 @@ export default function AutomationsPage() {
     <p className="lead">Give your CRM, Salesforce or n8n a webhook. When a status changes, we update the right customer's pass and, if you want, notify them.</p>
     <ErrorNote>{error}</ErrorNote>
 
+    <div className="info-note">
+      <b>How to tie a pass to a customer.</b> For updates that are specific to one customer on a trigger (e.g. "deal approved"), you must capture who they are <b>when they sign up</b> — call the provisioning URL below as they apply, store the ID you send, and send them to the install link it returns. A single shared QR code can't do this: everyone who scans it is anonymous, so a later status change has no one to land on. A shared QR is only for building an open, newsletter-style list where you don't need to know who's who.
+    </div>
+
     {!cat.published && <p className="warn-note">Publish your pass design first so updates have somewhere to land.</p>}
 
     <section className="panel">
@@ -168,7 +172,12 @@ export default function AutomationsPage() {
             <button className="btn quiet" onClick={() => void run(() => api.deleteEndpoint(ep.id))}>Delete</button>
           </span>
         </header>
-        <div className="copy-line"><code>{ep.url}</code><CopyButton text={ep.url} label="Copy URL" /></div>
+        <Field label="Update URL" hint="Your CRM posts status changes here; the rules below decide what happens.">
+          <div className="copy-line"><code>{ep.url}</code><CopyButton text={ep.url} label="Copy URL" /></div>
+        </Field>
+        <Field label="Provisioning URL" hint="Call this when a lead signs up (POST { external_id, email, first_name }); it returns install_url, the customer's personal pass link to redirect them to.">
+          <div className="copy-line"><code>{ep.url}/member</code><CopyButton text={`${ep.url}/member`} label="Copy URL" /></div>
+        </Field>
         <label className="inline"><Switch label="Reject when over the daily cap (so your workflow sees it did not fire)" checked={ep.reject_on_limit} onChange={(reject_on_limit) => void run(() => api.updateEndpoint(ep.id, { name: ep.name, enabled: ep.enabled, reject_on_limit, idempotency_path: ep.idempotency_path }))} /></label>
 
         <div className="section-head"><h3>Rules</h3><button className="btn" disabled={!cat.published} onClick={() => setEditing({ endpoint: ep })}>Add rule</button></div>
