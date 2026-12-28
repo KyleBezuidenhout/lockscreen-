@@ -248,10 +248,24 @@ class WalletPass(Base):
     # Set from a Google `del` callback; cleared by a later `save`. Apple removal needs no column:
     # it is the absence of AppleRegistration rows.
     google_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # platform "wallet" only (services/walletwallet.py): one row for both phones, where google_has_users
+    # means "on any phone".
+    apple_devices: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    google_saves: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_note: Mapped[str | None] = mapped_column(Text)   # the notification the pass carries now
+    quiet_note: Mapped[str | None] = mapped_column(Text)  # a newer message that went out silently
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     member: Mapped[Member] = relationship(back_populates="passes")
     registrations: Mapped[list["AppleRegistration"]] = relationship(back_populates="wallet_pass")
+
+
+class TestPass(Base):
+    """A designer's own test pass at the wallet service."""
+    __test__ = False  # not a pytest class
+    __tablename__ = "test_passes"
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    identifier: Mapped[str | None] = mapped_column(String(200))
 
 
 class AppleDevice(Base):

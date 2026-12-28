@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
 from ..models import Member, PushJob, Store
-from . import events
+from . import events, walletwallet
 from .ledger import reconcile
 from .pass_view import build_pass_view
 from .updates import personal, with_link
@@ -57,6 +57,11 @@ def _push_member(db: Session, job: PushJob, member_id: int) -> dict:
     if text:
         member.pass_message = text[:300]
         db.commit()
+    if walletwallet.on():  # one call reaches both phones
+        w = walletwallet.sync(db, member_id, job_id=job.id, message=text, link=job.link, allow_notify=not job.silent,
+                              title=personal(job.title, facts) if job.title else None)
+        return {"member_id": member_id, "balance": member.points_balance, "google": w} | (
+            {"error": w["error"]} if w["error"] else {})
     g = google_sync(db, member_id, job_id=job.id, message=with_link(text, job.link) if text else None,
                     title=personal(job.title, facts) if job.title else None, allow_notify=not job.silent)
     if job.silent:

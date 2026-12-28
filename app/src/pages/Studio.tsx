@@ -145,7 +145,7 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
       const { job_id, ...s } = await api.publish(notify)
       adopt(s); setAsking(false); void onPublished()
       if (!notify) setNotice('Published silently. Nobody was notified.')
-      else if (!job_id) setNotice('No notifications were sent, because Google did not accept the design.')
+      else if (!job_id) setNotice('No notifications were sent, because the design could not go live.')
       else { setNotice('Published. Sending notifications...'); try { setNotice(`Published. ${await outcome(job_id)}`) } catch (e) { setNotice(''); setError(`Published, but the result of the notifications could not be loaded. ${errorText(e)}`) } }
     } finally { setBusy('') }
   }
@@ -166,14 +166,14 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     <section className="stage" aria-label="Your pass">
       <div className="stage-bar">
         <span className="actions start"><button className="icon-btn" aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={() => travel(past, future)}><Undo2 size={17} /></button><button className="icon-btn" aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={() => travel(future, past)}><Redo2 size={17} /></button>
-          <span role="status">{busy === 'publish' ? 'Publishing...' : saving ? 'Saving...' : saveError ? <Tag tone="bad">Not saved</Tag> : dirty ? <Tag tone="warn">Draft saved, not published</Tag> : !data.published_at ? <Tag>Not published</Tag> : data.google.live ? <Tag tone="good">{seen?.confirmed ? 'Live, confirmed by Google' : 'Live on Google'}</Tag> : <Tag tone="warn">Not on Google yet</Tag>}</span>{data.has_draft && <button className="text-btn" onClick={discard}>Discard</button>}{!dirty && data.google.live && <small><a href="#/customers">Notify customers</a></small>}</span>
+          <span role="status">{busy === 'publish' ? 'Publishing...' : saving ? 'Saving...' : saveError ? <Tag tone="bad">Not saved</Tag> : dirty ? <Tag tone="warn">Draft saved, not published</Tag> : !data.published_at ? <Tag>Not published</Tag> : data.google.live ? <Tag tone="good">{seen?.confirmed ? 'Live, confirmed' : 'Live'}</Tag> : <Tag tone="warn">Not live yet</Tag>}</span>{data.has_draft && <button className="text-btn" onClick={discard}>Discard</button>}{!dirty && data.google.live && <small><a href="#/customers">Notify customers</a></small>}</span>
         <span className="actions"><button className="btn" onClick={() => setNaming(true)}><Save size={16} />Save template</button><button className="btn" onClick={test} disabled={!!busy || !!errors.length || !data.google.available}><Smartphone size={16} />{busy === 'test' ? 'Preparing...' : 'Test on my phone'}</button><button className="btn primary" onClick={ask} disabled={!!busy || !needsPublish || !!errors.length}>Publish</button></span>
       </div>
       <ErrorNote>{saveError || error}</ErrorNote>
       {notice && !dirty && <p className="notice" role="status">{notice}</p>}
-      {data.google.error && <ErrorNote>Google did not accept this design: {data.google.error}. Fix it and publish again.</ErrorNote>}
-      {!data.google.available && <ErrorNote>Google Wallet is not connected on this server.</ErrorNote>}
-      {seen && !dirty && !seen.confirmed && <ErrorNote>Published, but Google holds something different. {seen.detail}. Publish again in a minute.</ErrorNote>}
+      {data.google.error && <ErrorNote>This design is not live: {data.google.error}. Publish again once that is sorted.</ErrorNote>}
+      {!data.google.available && <ErrorNote>Passes are not connected on this server.</ErrorNote>}
+      {seen && !dirty && !seen.confirmed && <ErrorNote>Published, but the live pass is different. {seen.detail}. Publish again in a minute.</ErrorNote>}
       <details className="checks" key={errors.length ? 'errors' : 'ok'} open={!!errors.length}><summary>{errors.length ? <><TriangleAlert size={16} />{errors.length === 1 ? '1 thing' : `${errors.length} things`} to fix before publishing</> : <><CircleCheck size={16} />{needsPublish ? 'Ready to publish' : 'Everything checks out'}{tips > 0 && <span className="muted">{tips === 1 ? '1 tip' : `${tips} tips`}</span>}</>}</summary>
         <ul>{data.checks.map((c, i) => <li key={i} data-level={c.level}>{c.block ? <button type="button" className="text-btn" onClick={() => setSelected(c.block === 'logo' || c.block === 'title' ? 'pass' : c.block)}>{c.message}</button> : c.message}</li>)}</ul></details>
       <PassPreview design={d} website={data.website} edit={{ selected, dragging: drag?.block ?? null, spot, problems, select: setSelected, grab, can: (z) => !!drag && fits(d.layout, drag.block, { zone: z, at: 0, row: 0 }), resize: (id, ratio) => change((x) => ({ layout: update(x.layout, id, { ratio }) }), `${id}.ratio`) }} />
@@ -185,6 +185,6 @@ export default function Studio({ admin, onPublished }: { admin: boolean; onPubli
     {drag && <div className="ghost" data-ok={spot ? true : undefined} style={{ left: drag.x, top: drag.y }}>{drag.name}</div>}
     {asking && <Publish design={d} onClose={() => setAsking(false)} onPublish={publish} />}
     {naming && <SaveTemplate design={d} admin={admin} onClose={() => setNaming(false)} onSaved={(t) => { setTemplates(t); setNaming(false); setTab('templates') }} />}
-    {phone && <Dialog title="Test on your phone" onClose={() => setPhone(null)}><p>Scan this with an Android phone, then tap <b>Add to Google Wallet</b>. It shows this design with sample details. Your customers see nothing.</p><div className="qr" dangerouslySetInnerHTML={{ __html: phone.qr }} /><small>Already added it? Your test pass updates by itself each time you press Test.</small><div className="actions"><CopyButton text={phone.url} /></div></Dialog>}
+    {phone && <Dialog title="Test on your phone" onClose={() => setPhone(null)}><p>Scan this with {data.apple.available ? 'your phone' : 'an Android phone'}, then add it to your wallet. It shows this design with sample details. Your customers see nothing.</p><div className="qr" dangerouslySetInnerHTML={{ __html: phone.qr }} /><small>Already added it? Your test pass updates by itself each time you press Test.</small><div className="actions"><CopyButton text={phone.url} /></div></Dialog>}
   </main>
 }

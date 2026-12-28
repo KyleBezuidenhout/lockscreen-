@@ -21,7 +21,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import Member, PassTemplate, Store, utcnow
 from ..security import check_suppress_token, check_test_pass_token
-from ..services import assets, consent, events, images
+from ..services import assets, consent, events, images, walletwallet
 from ..services.apple_pass import AppleNotConfigured, build_pkpass
 from ..services.customers import clean, clean_email
 from ..services.device import detect
@@ -48,6 +48,11 @@ def installable_member(db: Session, serial: str) -> Member:
 
 
 def issue_pkpass(db: Session, member: Member, via: str) -> bytes:
+    if walletwallet.on():
+        data, reason = walletwallet.pkpass(db, member.id)
+        if data is None:
+            raise HTTPException(502, f"The pass could not be loaded: {reason}. Try again in a minute.")
+        return data
     ensure_pass(db, member, "apple")
     db.commit()
     data = build_pkpass(build_pass_view(db, member.id))
@@ -183,7 +188,7 @@ def _wallet_button(serial: str, wallet: str, primary: bool = True) -> str:
 
 def _available(wallet: str | None) -> bool:
     s = get_settings()
-    return bool(wallet) and (s.apple_configured if wallet == "apple" else s.google_configured)
+    return bool(wallet) and (s.walletwallet_configured or (s.apple_configured if wallet == "apple" else s.google_configured))
 
 
 @router.get("/join/{serial}", response_class=HTMLResponse)
@@ -276,7 +281,7 @@ def join_apple(serial: str, db: Session = Depends(get_db)):
 @router.get("/join/{serial}/google")
 def join_google(serial: str, db: Session = Depends(get_db)):
     m = installable_member(db, serial)
-    if not get_settings().google_configured:
+    if not get_settings().passes_configured:
         raise HTTPException(503, "Google Wallet not configured")
     url, reason = google_save_link(db, m.id)
     if url is None:
@@ -497,10 +502,21 @@ def pass_image(sig: str, spec: str):
 
 
 @router.get("/t/{token}")
-def open_test_pass(token: str, db: Session = Depends(get_db)):
+def open_test_pass(token: str, request: Request, platform: str | None = Query(None), db: Session = Depends(get_db)):
     """A designer's own test pass. The studio has already created it at Google."""
     ids = check_test_pass_token(token)
     store = db.get(Store, ids[0]) if ids else None
-    if store is None or store.status != "active" or not get_settings().google_configured:
+    if store is None or store.status != "active" or not get_settings().passes_configured:
         raise HTTPException(404, "Unknown link")
+    if walletwallet.on():
+        found = walletwallet.test_links(db, test_serial(get_template(db, store.id), ids[1]))
+        if found is None:
+            raise HTTPException(404, "Unknown link")
+        if detect(request.headers.get("user-agent"), platform).platform == "ios":
+            data = walletwallet.client().pkpass(found[0])
+            if data:
+                return Response(data, media_type="application/vnd.apple.pkpass", headers={"Cache-Control": "no-store"})
+        elif found[1]:
+            return RedirectResponse(found[1])
+        raise HTTPException(502, "The test pass could not be loaded. Try again in a minute.")
     return RedirectResponse(google_client().save_url(test_serial(get_template(db, store.id), ids[1])))

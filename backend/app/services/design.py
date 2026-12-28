@@ -11,6 +11,7 @@ from urllib.parse import quote, quote_plus, urlparse
 
 from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator, model_validator
 
+from ..config import get_settings
 from . import assets
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -276,4 +277,7 @@ def review(d: Design) -> list[dict]:
         add("warn", "The front has no text blocks yet")
     if any(len(r) == 3 for r in lay.rows):
         add("warn", "Google recommends two blocks per row so the text has space")
+    if get_settings().walletwallet_configured:
+        from .walletwallet import review as fits_the_service
+        out += fits_the_service(d)
     return sorted(out, key=lambda c: c["level"] != "error")

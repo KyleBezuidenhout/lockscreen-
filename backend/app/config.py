@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     # {"name": {"title", "text", "color", "apple": <.pkpass address>, "google": <save address>}}
     demo_passes: dict[str, dict[str, str]] = {}
 
+    # The hosted service that makes every pass, for iPhone and Android (services/walletwallet.py).
+    # Once the key is set, our own Google and Apple connections are not used at all.
+    walletwallet_api_key: str = ""
+    walletwallet_webhook_secret: str = ""  # whsec_...; without it, "on phone" is only checked when a pass updates
+
     # APNs for pass updates uses the SAME pass type certificate (certificate-based TLS).
     # Wallet passes always use the production APNs gateway, even in development.
     apns_host: str = "https://api.push.apple.com"
@@ -117,6 +122,14 @@ class Settings(BaseSettings):
     @property
     def google_configured(self) -> bool:
         return bool(self.google_issuer_id and (self.google_service_account_file or self.google_service_account_json))
+
+    @property
+    def walletwallet_configured(self) -> bool:
+        return bool(self.walletwallet_api_key)
+
+    @property
+    def passes_configured(self) -> bool:
+        return self.walletwallet_configured or self.google_configured
 
     @property
     def callback_recipient_id(self) -> str:

@@ -25,7 +25,7 @@ export default function Publish({ design, onClose, onPublish }: { design: Design
       <Field label="Title"><input maxLength={60} placeholder={design.program_name} value={words.title} onChange={(e) => setWords({ ...words, title: e.target.value })} /></Field>
       <MessageBox value={words.message} onChange={(message) => setWords({ ...words, message })} names={{ level: design.tier_label, points: design.balance_label }} />
     </div><div className="update-side">
-      <div className="lock" aria-label="Notification preview"><small>On the lock screen</small><LockCard title={p?.sample?.title || design.program_name} message={p?.sample?.message ?? ''} /><small>Google decides the final look, and whether a phone shows it.</small></div>
+      <div className="lock" aria-label="Notification preview"><small>On the lock screen</small><LockCard title={p?.sample?.title || design.program_name} message={p?.sample?.message ?? ''} /><small>The phone decides the final look, and whether to show it.</small></div>
       <Checks errors={errors} warns={warns} />
     </div></div>
     <ErrorNote>{error}</ErrorNote>
@@ -36,7 +36,7 @@ export default function Publish({ design, onClose, onPublish }: { design: Design
     <p>{!p ? 'Checking who has this pass...' : p.people ? <><b>{count(p.people)}</b> {p.people === 1 ? 'has' : 'have'} this pass in their wallet. Either way, their pass changes to the new design.</> : 'Nobody has this pass in their wallet yet, so there is nobody to notify.'}</p>
     <ul className="ways">
       <li><BellOff size={18} /><div><b>Update silently</b><p>The pass changes, but phones show nothing. People see the new design the next time they open it.</p></div></li>
-      <li><Bell size={18} /><div><b>Notify</b><p>The pass changes, and a notification goes to the phone of every person who has it. You write the message next. Google allows 3 a day per person.</p></div></li>
+      <li><Bell size={18} /><div><b>Notify</b><p>The pass changes, and a notification goes to the phone of every person who has it. You write the message next. The limit is 3 a day per person.</p></div></li>
     </ul>
     <ErrorNote>{error}</ErrorNote>
     <div className="actions"><button className="btn" disabled={!!busy} onClick={() => go('silent')}>{busy ? 'Publishing...' : 'Update silently'}</button><button className="btn primary" disabled={!!busy || !p?.people} onClick={() => setWriting(true)}><Bell size={16} />Notify</button></div>

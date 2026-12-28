@@ -21,7 +21,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import Member, PassTemplate, PastDesign, PushJob, SavedDesign, Store, WalletPass
 from ..security import test_pass_token
-from ..services import assets, push, updates
+from ..services import assets, push, updates, walletwallet
 from ..services.design import Design, review
 from ..services.pass_view import live_design
 from ..services.wallet import google_holds, saved_member_ids, send_test_pass, sync_class
@@ -32,6 +32,10 @@ router = APIRouter(prefix="/api", tags=["studio"])
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
+
+
+def _platform() -> str:
+    return walletwallet.PLATFORM if walletwallet.on() else "google"
 
 
 # ---------------------------------------------------------------- business setup
@@ -81,15 +85,15 @@ def studio_dict(db: Session, store: Store) -> dict:
     t = get_template(db, store.id)
     s = get_settings()
     installed = db.scalar(select(WalletPass.id).join(Member).where(
-        Member.store_id == store.id, WalletPass.platform == "google", WalletPass.google_has_users).limit(1))
+        Member.store_id == store.id, WalletPass.platform == _platform(), WalletPass.google_has_users).limit(1))
     design = Design.model_validate(t.draft) if t.draft else live_design(t)
     return {"design": design.model_dump(mode="json"), "has_draft": t.draft is not None, "version": t.version,
             "published_at": _iso(t.published_at), "checks": review(design), "website": store.website,
-            "google": {"available": s.google_configured,
+            "google": {"available": s.passes_configured,
                        "live": t.published_at is not None and t.google_class_synced_version == t.version,
                        "error": t.google_error, "installed": installed is not None},
             # Flips on by itself once the App Store Connect key is added.
-            "apple": {"available": s.asc_configured or s.apple_configured}}
+            "apple": {"available": s.walletwallet_configured or s.asc_configured or s.apple_configured}}
 
 
 def _check_assets(store: Store, t: PassTemplate, d: Design) -> None:
@@ -236,10 +240,10 @@ def publish_design(db: Session, store: Store, notice: Notice | None = None, user
             raise HTTPException(422, checks[0]["message"])
     db.commit()
     check, job_id = None, done.id if done else None
-    if get_settings().google_configured and not sync_class(db, t):
-        check = google_holds(db, t)
+    if get_settings().passes_configured and not sync_class(db, t):
+        check = None if walletwallet.on() else google_holds(db, t)
         ids = list(db.scalars(select(Member.id).join(WalletPass).where(
-            Member.store_id == store.id, WalletPass.platform == "google")))
+            Member.store_id == store.id, WalletPass.platform == _platform())))
         if told:
             job = updates.commit(db, store, t, _to_everyone(notice, told), notice.key, told, user_id)
             push.submit(job.id)
@@ -278,8 +282,8 @@ def read_asset(name: str, store: Store = Depends(workspace), db: Session = Depen
 def test_pass(me: Me = Depends(signed_in), store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     """The design as it is now, published or not, on the phone of the person signed in."""
     base = get_settings().public_https_base
-    if base is None or not get_settings().google_configured:
-        raise HTTPException(503, "Phones cannot reach the platform yet: Google Wallet or PUBLIC_BASE_URL is not set")
+    if base is None or not get_settings().passes_configured:
+        raise HTTPException(503, "Phones cannot reach the platform yet: the wallet connection or PUBLIC_BASE_URL is not set")
     if store.status != "active":
         raise HTTPException(403, "This client is paused")
     t = get_template(db, store.id)
@@ -288,7 +292,7 @@ def test_pass(me: Me = Depends(signed_in), store: Store = Depends(ready_workspac
     error = send_test_pass(db, t, d, me.user.id, me.user.name or "Test")
     db.commit()
     if error:
-        raise HTTPException(502, f"Google did not accept this design: {error}")
+        raise HTTPException(502, f"This design was not accepted: {error}")
     url = f"{base}/t/{test_pass_token(store.id, me.user.id)}"
     return {"url": url, "qr": segno.make(url, error="m").svg_inline(scale=6, border=2)}
 
@@ -301,7 +305,7 @@ def list_passes(store: Store = Depends(workspace), db: Session = Depends(get_db)
     t = get_template(db, store.id)
     saved = saved_member_ids(db, store.id)
     on = Counter(db.scalars(select(WalletPass.design_version).join(Member).where(
-        Member.store_id == store.id, WalletPass.platform == "google", WalletPass.member_id.in_(saved))))
+        Member.store_id == store.id, WalletPass.platform == _platform(), WalletPass.member_id.in_(saved))))
     rows = db.scalars(select(PastDesign).where(PastDesign.store_id == store.id)
                       .order_by(PastDesign.created_at.desc(), PastDesign.id.desc()))
     out = [{"id": p.id, "version": p.version, "newest": False, "users": on[p.version] if p.version else 0,

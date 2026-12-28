@@ -17,7 +17,7 @@ from . import models  # noqa: F401 - register tables
 from .agents.server import Agents, attach
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import accounts, admin, agents, apple_ws, customers, google_ws, public, studio, updates
+from .routers import accounts, admin, agents, apple_ws, customers, google_ws, public, studio, updates, wallet_ws
 from .tenancy import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -71,6 +71,10 @@ MIGRATIONS = (
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS join_open BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE members ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'",
     "ALTER TABLE members ADD COLUMN IF NOT EXISTS consented_at TIMESTAMPTZ",
+    "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS apple_devices INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS google_saves INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS last_note TEXT",
+    "ALTER TABLE wallet_passes ADD COLUMN IF NOT EXISTS quiet_note TEXT",
 )
 
 
@@ -98,6 +102,7 @@ def create_admin_app() -> FastAPI:
     app.include_router(public.router)  # handy for local testing
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
+    app.include_router(wallet_ws.router)
 
     @app.middleware("http")
     async def harden(request, call_next):
@@ -127,6 +132,7 @@ def create_public_app() -> FastAPI:
     app.include_router(public.router)
     app.include_router(apple_ws.router)
     app.include_router(google_ws.router)
+    app.include_router(wallet_ws.router)
     attach(app, served)
     return app
 

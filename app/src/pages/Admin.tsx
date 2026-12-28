@@ -26,7 +26,7 @@ export default function Admin({ onOpen }: { onOpen: (me: Me) => void }) {
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
   const invite = (email: string, business: string) => run(async () => { const l = await api.sendInvite(email, business); setInviting(null); setLink({ link: l, kind: 'invite' }); await load() })
   const setActive = (c: ClientRow, on: boolean) => run(async () => { await api.setActive(c.id, on); setPausing(null); await load() })
-  const state = (c: ClientRow) => c.status !== 'active' ? <Tag tone="bad">Paused</Tag> : c.google_error ? <Tag tone="bad">Google error</Tag> : c.published_at && c.google_live ? <Tag tone="good">Live on Google</Tag> : c.published_at ? <Tag tone="warn">Not on Google yet</Tag> : c.onboarded ? <Tag tone="warn">Designing</Tag> : <Tag>Setting up</Tag>
+  const state = (c: ClientRow) => c.status !== 'active' ? <Tag tone="bad">Paused</Tag> : c.google_error ? <Tag tone="bad">Pass error</Tag> : c.published_at && c.google_live ? <Tag tone="good">Live</Tag> : c.published_at ? <Tag tone="warn">Not live yet</Tag> : c.onboarded ? <Tag tone="warn">Designing</Tag> : <Tag>Setting up</Tag>
 
   return <main className="page">
     <div className="page-head"><h1>Clients</h1><button className="btn primary" onClick={() => { setError(''); setInviting({ email: '', business: '' }) }}><Plus size={16} />Invite a client</button></div>

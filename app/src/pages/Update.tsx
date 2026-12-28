@@ -4,7 +4,7 @@ import { api, type PushJob, type UpdateBody, type UpdatePlan, type UpdateSetup }
 import { Dialog, ErrorNote, errorText, Field, Switch } from '../ui'
 
 const TAGS = [['first_name', 'First name'], ['name', 'Full name'], ['level', ''], ['points', ''], ['member_id', 'Member ID']] as const
-const WHY: Record<string, string> = { quiet: 'updated quietly', off: 'updated, notifications are off', not_saved: 'updated, not on a phone yet', limit: "updated quietly, today's limit was reached", failed: 'the message failed' }
+const WHY: Record<string, string> = { quiet: 'updated quietly', off: 'updated, notifications are off', not_saved: 'updated, not on a phone yet', limit: "updated quietly, today's limit was reached", failed: 'the message failed', repeat: 'updated, they already have this message' }
 export const count = (n: number) => (n === 1 ? '1 person' : `${n.toLocaleString()} people`)
 
 /** Waits for a send to finish and says what happened. */
@@ -18,12 +18,12 @@ function summary(job: PushJob): string {
   const rows = job.summary?.results ?? [], told = rows.filter((r) => r.google?.notified).length
   if (job.status === 'error' || !rows.length) return 'The update stopped before it finished. Check Delivery history, then try again.'
   const other: Record<string, number> = {}
-  for (const r of rows) if (!r.google?.notified) { const k = r.error || !r.google?.updated ? 'not updated' : WHY[r.google.why] ?? 'updated'; other[k] = (other[k] ?? 0) + 1 }
+  for (const r of rows) if (!r.google?.notified) { const k = r.error ? 'not updated' : r.google?.why === 'not_saved' && !r.google.updated ? 'has not added the pass yet' : !r.google?.updated ? 'not updated' : WHY[r.google.why] ?? 'updated'; other[k] = (other[k] ?? 0) + 1 }
   const problem = job.events.find((e) => e.outcome === 'failed')
-  return [told ? `Google accepted the notification for ${count(told)}.` : 'No notifications were sent.', ...Object.entries(other).map(([k, n]) => `${count(n)}: ${k}.`), problem ? `Problem: ${problem.detail}` : ''].filter(Boolean).join(' ')
+  return [told ? `The notification was accepted for ${count(told)}.` : 'No notifications were sent.', ...Object.entries(other).map(([k, n]) => `${count(n)}: ${k}.`), problem ? `Problem: ${problem.detail}` : ''].filter(Boolean).join(' ')
 }
 
-export const LockCard = ({ title, message, link }: { title: string; message: string; link?: string }) => <div className="lock-card"><span><Wallet size={15} /> Google Wallet</span><b>{title}</b><p>{message || 'Your message shows here'}</p>{link && <u>{link}</u>}</div>
+export const LockCard = ({ title, message, link }: { title: string; message: string; link?: string }) => <div className="lock-card"><span><Wallet size={15} /> Wallet</span><b>{title}</b><p>{message || 'Your message shows here'}</p>{link && <u>{link}</u>}</div>
 
 export const Checks = ({ errors, warns }: { errors: UpdatePlan['checks']; warns: UpdatePlan['checks'] }) => !!(errors.length + warns.length) && <ul className="update-checks" role="status">{errors.map((c) => <li key={c.message} data-error>{c.message}</li>)}{warns.map((c) => <li key={c.message}><AlertTriangle size={14} />{c.message}</li>)}</ul>
 
@@ -94,7 +94,7 @@ export default function Update({ ids, title, onClose, onSent }: { ids: number[];
     <div className="update-side">
       <div className="lock" aria-label="Notification preview"><small>{body.notify ? 'On the lock screen' : 'Inside the pass, no notification'}</small>
         <LockCard title={p?.sample.title || setup.title} message={p?.sample.message ?? ''} link={p?.sample.link} />
-        <small>{p && ids.length > 1 ? `Example for ${p.sample.name}. ` : ''}Google decides the final look, and may shorten it. Links open from inside the pass.</small></div>
+        <small>{p && ids.length > 1 ? `Example for ${p.sample.name}. ` : ''}The phone decides the final look, and may shorten it. Links open from inside the pass.</small></div>
       {!!moved.length && <ul className="moves">{moved.slice(0, 5).map((x) => <li key={x.id}><b>{x.name}</b><span>{x.before.level} {x.before.points.toLocaleString()}{unit} to {x.after.level} {x.after.points.toLocaleString()}{unit}</span></li>)}{ids.length > 5 && <li><span>and others</span></li>}</ul>}
       <Checks errors={errors} warns={warns} />
     </div></div>

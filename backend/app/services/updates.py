@@ -15,7 +15,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import DeliveryEvent, Member, PassTemplate, PushJob, Store, utcnow
+from ..models import DeliveryEvent, Member, PassTemplate, PushJob, Store, WalletPass, utcnow
+from . import walletwallet
 from .design import TOKEN, LinkBlock, fill, link_uri
 from .ledger import post_entry
 from .pass_view import facts_for, live_design, tier_for
@@ -139,8 +140,8 @@ def review(db: Session, store: Store, t: PassTemplate, body: UpdateIn, members: 
 
     if t.published_at is None:
         add("error", "Publish your pass design first")
-    if not get_settings().google_configured:
-        add("error", "Google Wallet is not connected yet")
+    if not get_settings().passes_configured:
+        add("error", "Passes are not connected yet")
     moved = [p for p in people if p["before"] != p["after"]]
     if body.notify and not body.message:
         add("error", "Write the message people will see")
@@ -203,6 +204,22 @@ def review(db: Session, store: Store, t: PassTemplate, body: UpdateIn, members: 
             add("warn", f"This is the last notification {who(last)} can get in 24 hours")
 
     # wording
+    if body.message and walletwallet.on():
+        notes = dict(db.execute(select(WalletPass.member_id, WalletPass.last_note).where(
+            WalletPass.platform == walletwallet.PLATFORM, WalletPass.member_id.in_([m.id for m in members]))).all())
+        link = {"label": body.link.label.strip(), "url": body.link.url.strip()} if body.link else None
+        long, same_note = [], []
+        for m, p in zip(members, people):
+            facts = facts_for(m.serial_number, m.display_name, p["after"]["points"], p["_lifetime"], t.tier_thresholds or {},
+                              m.created_at.year)
+            text = walletwallet.note_text(personal(body.title, facts) if body.title else None, personal(body.message, facts),
+                                          link, t.program_name)
+            long += [p] if len(text) > walletwallet.MAX_NOTE - (8 if link else 0) else []
+            same_note += [p] if body.notify and text == notes.get(m.id) else []
+        if long:
+            add("error", f"Too long for {who(long)}: the title, message and link fit {walletwallet.MAX_NOTE} characters together")
+        if same_note:
+            add("warn", f"No notification for {who(same_note)}: it is the message they already have. Change a word to send it again")
     if body.message:
         ids = {m.id for m in members}
         recent = db.execute(select(PushJob.member_ids).where(

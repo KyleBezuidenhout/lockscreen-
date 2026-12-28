@@ -9,7 +9,7 @@ from ..config import get_settings
 from ..models import AppleDevice, AppleRegistration, Member, PassTemplate, Store, WalletPass
 from ..security import decrypt, google_callback_token
 from ..tenancy import get_template
-from . import events, images
+from . import events, images, walletwallet
 from .design import Design, sample_points
 from .updates import MAX_MESSAGES, NOTIFY_LIMIT, notified_today
 from .google_wallet import GoogleResult, GoogleWalletClient, missing_from
@@ -38,6 +38,7 @@ def apns_client():
 def reset_clients() -> None:
     global _google_client, _apns_client
     _google_client = None
+    walletwallet.reset()
     if _apns_client is not None and hasattr(_apns_client, "close"):
         _apns_client.close()
     _apns_client = None
@@ -62,7 +63,8 @@ def get_pass(db: Session, member_id: int, platform: str) -> WalletPass | None:
 
 def saved_member_ids(db: Session, store_id: int) -> set[int]:
     """Customers Google or Apple has told us hold the pass right now."""
-    q = select(WalletPass.member_id).join(Member, Member.id == WalletPass.member_id).where(Member.store_id == store_id)
+    q = select(WalletPass.member_id).join(Member, Member.id == WalletPass.member_id).where(
+        Member.store_id == store_id, (WalletPass.platform == walletwallet.PLATFORM) == walletwallet.on())
     google = q.where(WalletPass.google_has_users.is_(True), WalletPass.google_removed_at.is_(None))
     apple = q.where(select(AppleRegistration.id).where(AppleRegistration.pass_id == WalletPass.id).exists())
     return set(db.scalars(google)) | set(db.scalars(apple))
@@ -112,6 +114,12 @@ def design_view(db: Session, t: PassTemplate, d: Design, *, serial: str = "", su
 def sync_class(db: Session, t: PassTemplate, *, member_id: int | None = None, job_id: int | None = None) -> str:
     """Create or update this client's Google class from what is published. Safe to retry.
     Returns "" on success, else the reason."""
+    if walletwallet.on():  # each pass carries its own design, so there is only the connection to check
+        t.google_error = walletwallet.reachable() or None
+        if t.google_error is None:
+            t.google_class_synced_version = t.version
+        db.commit()
+        return t.google_error or ""
     callback_url = google_callback_url()
     version, client = t.version, google_client()
     try:
@@ -152,11 +160,14 @@ def google_holds(db: Session, t: PassTemplate) -> dict:
 def send_test_pass(db: Session, t: PassTemplate, d: Design, user_id: int, name: str) -> str:
     """Put a design on the designer's own phone without touching customers. It has its own Google
     class, because everyone holding a pass sees changes to the class it belongs to."""
-    client, serial = google_client(), test_serial(t, user_id)
+    serial = test_serial(t, user_id)
     lifetime = sample_points(d.tier_thresholds)
     view = design_view(db, t, d, serial=serial, suffix=f"{t.google_class_suffix}-test", points=lifetime,
                        facts=facts_for(serial[-8:], name, lifetime, lifetime, d.tier_thresholds,
                                        datetime.now(timezone.utc).year))
+    if walletwallet.on():
+        return walletwallet.send_test(db, serial, view, d)
+    client = google_client()
     try:
         steps = (lambda: client.upsert_class(view, google_logo_url(t, d)), lambda: client.upsert_object(view))
         for step in steps:
@@ -190,6 +201,8 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
     Returns {"updated", "notified", "has_users", "why"}, where why says what stopped a notification."""
     out = {"updated": False, "notified": False, "has_users": None, "why": ""}
     s = get_settings()
+    if walletwallet.on():
+        return walletwallet.sync(db, member_id, job_id=job_id, message=message, title=title, allow_notify=allow_notify)
     if not s.google_configured:
         events.record(db, platform="google", action="sync", outcome="skipped", member_id=member_id, job_id=job_id,
                       detail="Google Wallet not configured (GOOGLE_ISSUER_ID / GOOGLE_SERVICE_ACCOUNT_FILE)")
@@ -265,6 +278,9 @@ def google_sync(db: Session, member_id: int, *, job_id: int | None = None, messa
 
 def google_save_link(db: Session, member_id: int) -> tuple[str | None, str]:
     """Make sure the object exists at Google, then return a save link. (None, reason) on failure."""
+    if walletwallet.on():
+        w = walletwallet.sync(db, member_id, allow_notify=False, create=True)
+        return (w["save_url"], "") if w["updated"] and w["save_url"] else (None, w["error"] or "No link came back")
     r = google_sync(db, member_id, allow_notify=False)
     if not r["updated"]:
         return None, "Google object could not be created/updated; see delivery events"
@@ -273,6 +289,8 @@ def google_save_link(db: Session, member_id: int) -> tuple[str | None, str]:
 
 
 def refresh_google_install_state(db: Session, member_id: int) -> bool | None:
+    if walletwallet.on():
+        return walletwallet.refresh(db, member_id)
     if not get_settings().google_configured:
         return None
     member = db.get(Member, member_id)

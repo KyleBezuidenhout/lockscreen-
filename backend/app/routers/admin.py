@@ -17,7 +17,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import AppleRegistration, DeliveryEvent, LedgerEntry, Member, PassTemplate, PushJob, Store, WalletPass
 from ..auth import Me, ready_workspace, signed_in
-from ..services import push
+from ..services import push, walletwallet
 from ..services.apple_pass import AppleNotConfigured
 from ..services.ledger import LedgerError, post_entry, reconcile, record_test_order
 from ..services.pass_view import build_pass_view, tier_for
@@ -65,7 +65,8 @@ def event_dict(e: DeliveryEvent) -> dict:
 def status(store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     s = get_settings()
     return {"store": {"id": store.id, "name": store.name, "domain": store.domain},
-            "google_configured": s.google_configured, "apple_configured": s.apple_configured,
+            "google_configured": s.passes_configured,
+            "apple_configured": s.apple_configured or s.walletwallet_configured,
             "public_base_url": s.public_base_url or None,
             "public_base_url_https": s.public_base_url.startswith("https://"),
             "app_secret_set": len(s.app_secret_key) >= 32, "points_per_currency_unit": s.points_per_currency_unit}
@@ -118,9 +119,12 @@ def member_detail(member_id: int, store: Store = Depends(ready_workspace), db: S
     pass_info = {}
     for p in passes:
         devices = db.execute(select(AppleRegistration).where(AppleRegistration.pass_id == p.id)).scalars().all()
-        pass_info[p.platform] = {"identifier": p.identifier, "confirmed_balance": p.confirmed_balance,
+        if (p.platform == walletwallet.PLATFORM) != walletwallet.on():
+            continue  # from before, or after, the switch to the wallet service
+        # The studio reads "on a phone" from the google entry.
+        pass_info["google" if p.platform == walletwallet.PLATFORM else p.platform] = {"identifier": p.identifier, "confirmed_balance": p.confirmed_balance,
                                  "confirmed_at": _iso(p.confirmed_at), "content_updated_at": _iso(p.content_updated_at),
-                                 "google_has_users": p.google_has_users, "registered_devices": len(devices),
+                                 "google_has_users": p.google_has_users, "registered_devices": len(devices) or p.apple_devices,
                                  "google_removed_at": _iso(p.google_removed_at)}
     rec = reconcile(db, m.id)
     ledger = db.execute(select(LedgerEntry).where(LedgerEntry.member_id == m.id)
@@ -164,7 +168,7 @@ def member_pkpass(member_id: int, store: Store = Depends(ready_workspace), db: S
 @router.post("/members/{member_id}/google/save-link")
 def member_google_link(member_id: int, store: Store = Depends(ready_workspace), db: Session = Depends(get_db)):
     _member(db, store, member_id)
-    if not get_settings().google_configured:
+    if not get_settings().passes_configured:
         raise HTTPException(503, "Google Wallet not configured")
     url, reason = google_save_link(db, member_id)
     if url is None:
